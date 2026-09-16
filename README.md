@@ -1,6 +1,6 @@
 # GannetOS
 
-GannetOS is an OS based on making a stable and customizable user experience and being very separate from things like linux and macOS but taking note of there mistakes.
+GannetOS is an OS based on making a stable and customizable user experience and being very separate from things like Linux and macOS but taking note of their mistakes.
 
 The project is early-stage. The current target is **32-bit x86 in QEMU**. Native x86_64 kernel support is planned, but is not implemented yet.
 
@@ -66,6 +66,14 @@ make QEMU=qemu-system-i386 run
 ## Testing
 
 `make hosttests` builds and runs the host-side tests. These cover selected logic such as syscall dispatch, user-pointer validation, task reaping, GDT encoding, and network wire formats.
+
+---
+
+`tests` is an application that can be run via the shell and lives in `/bin/tests.pexe` here is what the output looks like:
+
+<img width="248" height="203" alt="Screenshot 2026-09-12 211811" src="https://github.com/user-attachments/assets/4b463e06-83b9-45c9-9dbe-700f8e1f28dc" />
+
+---
 
 ## Current scope
 
