@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 
-#include "kernel/proc/pexe.h"
+#include <sys/syscall.h>
 
 /* ------------------------------------------------------------------ */
 /* Tiny helpers - no libc, so print_uint replaces printf("%u") and    */

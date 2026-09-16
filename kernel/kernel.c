@@ -18,7 +18,6 @@
 #include "kernel/drivers/pit/pit.h"
 #include "kernel/ui/window.h"
 #include "kernel/arch/x86/paging.h"
-#include "kernel/proc/pexe.h"
 #include "kernel/drivers/rtl8139/rtl8139.h"
 #include "kernel/drivers/net/net.h"
 #include "kernel/drivers/net/internet_layer/ipv4.h"

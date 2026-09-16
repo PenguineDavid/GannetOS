@@ -11,7 +11,7 @@
 * - David S 1/09/2026
 */
 
-#include "kernel/proc/pexe.h"
+#include <sys/syscall.h>
 
 // 32-bit float-aligned constants.
 #define PI 3.14159265f

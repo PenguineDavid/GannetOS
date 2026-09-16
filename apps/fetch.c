@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 
-#include "kernel/proc/pexe.h"
+#include <sys/syscall.h>
 
 /* fetch: downloads one file over plain HTTP (no TLS support in the
    network stack yet - see kernel/drivers/net/application_layer/http.h)

@@ -10,7 +10,7 @@
 
 /* int 0x80 syscall gate. This is the mechanism that will eventually let
    ring3 apps/WMs talk to the kernel at all, once app execution actually
-   flips to CPL3 - see loader.c and pexe.h/wm_api.h for why the CURRENT
+   flips to CPL3 - see loader.c and sys/syscall.h/wm_api.h for why the CURRENT
    direct-function-pointer api structs cannot survive that flip unchanged
    (calling a raw kernel function pointer from CPL3 code doesn't raise
    privilege - it just runs at CPL3 and #GPs the moment it hits anything

@@ -7,7 +7,7 @@
    default_filename() - the two pieces of that app with actual logic
    worth getting wrong (splitting host/port/path, and picking a
    filename when the caller doesn't supply one). Duplicates them rather
-   than #including fetch.c, since fetch.c pulls in pexe.h's freestanding
+   than #including fetch.c, since fetch.c pulls in sys/syscall.h's freestanding
    app_api_t - same reasoning as test_gdt_encoding.c. */
 #include <stdio.h>
 #include <string.h>

@@ -18,7 +18,7 @@
    real kernel function pointer, only these stubs - see loader.c's
    g_ring3_api, which is this file's other job. */
 
-#include "kernel/proc/pexe.h"
+#include <sys/syscall.h>
 #include "kernel/proc/syscall.h"
 #include "kernel/ui/terminal.h"
 #include <stdint.h>
@@ -60,11 +60,11 @@ USERTRAMP static void t_exit_task(void)
     } /* SYS_EXIT_TASK never returns; this is unreachable */
 }
 
-USERTRAMP static int t_spawn_task(void (*entry)(void *arg), void *arg)
+USERTRAMP static pid_t t_spawn_task(void (*entry)(void *arg), void *arg)
 {
     uint32_t rc;
     asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)SYS_SPAWN_TASK), "b"((uint32_t)entry), "c"((uint32_t)arg) : "memory");
-    return (int)rc;
+    return (pid_t)rc;
 }
 
 /* ------------------------------------------------------------------ */
@@ -80,18 +80,18 @@ USERTRAMP static int t_fs_open(const char *path, int create)
     return (int)rc;
 }
 
-USERTRAMP static int t_fs_read(int fd, void *buf, uint32_t len)
+USERTRAMP static ssize_t t_fs_read(int fd, void *buf, uint32_t len)
 {
     uint32_t rc;
     asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)SYS_FS_READ), "b"((uint32_t)fd), "c"((uint32_t)buf), "d"(len) : "memory");
-    return (int)rc;
+    return (ssize_t)rc;
 }
 
-USERTRAMP static int t_fs_write(int fd, const void *buf, uint32_t len)
+USERTRAMP static ssize_t t_fs_write(int fd, const void *buf, uint32_t len)
 {
     uint32_t rc;
     asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)SYS_FS_WRITE), "b"((uint32_t)fd), "c"((uint32_t)buf), "d"(len) : "memory");
-    return (int)rc;
+    return (ssize_t)rc;
 }
 
 USERTRAMP static void t_fs_close(int fd)

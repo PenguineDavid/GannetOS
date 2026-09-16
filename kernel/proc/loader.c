@@ -4,7 +4,8 @@
  */
 
 #include "kernel/proc/loader.h"
-#include "kernel/proc/pexe.h"
+#include <elf.h>
+#include <sys/syscall.h>
 #include "kernel/ui/wm_api.h"
 #include "filesys/fs.h"
 #include "kernel/ui/terminal.h"
@@ -66,19 +67,19 @@ void loader_debug_inodes(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* load_pexe_blob: shared mechanics for both try_exec and wm_try_exec -- */
-/* opens path, verifies the pexe header, reads the blob into exec_buf,  */
+/* load_elf_blob: shared mechanics for both try_exec and wm_try_exec -- */
+/* opens path, verifies the elf header, reads the blob into exec_buf,  */
 /* zero-fills any BSS past what was on disk, and returns a pointer to   */
 /* the entry point. Returns NULL on any failure. Callers cast the      */
 /* returned pointer to whichever entry function type they expect       */
 /* (app_entry_t or wm_app_entry_t) and call it with their own api      */
-/* struct - the pexe file format itself doesn't know or care which.    */
+/* struct - the elf file format itself doesn't know or care which.    */
 /* If out_mem_size is non-NULL, also writes back hdr.mem_size - used by */
 /* try_exec to know how many private pages the app actually needs;      */
 /* wm_try_exec (still ring0, still running straight out of exec_buf     */
 /* today) has no use for it and passes NULL.                            */
 /* ------------------------------------------------------------------ */
-static void *load_pexe_blob(const char *path, uint32_t *out_mem_size)
+static void *load_elf_blob(const char *path, uint32_t *out_mem_size)
 {
     int fd = fs_open(path, 0);
     if (fd < 0)
@@ -86,9 +87,9 @@ static void *load_pexe_blob(const char *path, uint32_t *out_mem_size)
         return 0;
     }
 
-    struct pexe_header hdr;
+    struct elf_header hdr;
     if (fs_read(fd, &hdr, sizeof(hdr)) != (int)sizeof(hdr) ||
-        hdr.magic != PEXE_MAGIC)
+        hdr.magic != ELF_MAGIC)
     {
         fs_close(fd);
         return 0;
@@ -141,7 +142,7 @@ extern app_api_t g_ring3_api; // kernel/user_trampolines.c
    single-app-at-a-time assumption") used to say. The vaddr itself
    (APP_STACK_VADDR) is unchanged from before - still wherever
    linker.ld's .appstack section sits - only what backs it per-task is
-   new; nothing about the Makefile, linker script, or compiled .pexe
+   new; nothing about the Makefile, linker script, or compiled .elf
    files had to change for that. */
 #define APP_STACK_SIZE (16 * 1024)
 #define APP_STACK_VADDR 0x210000u
@@ -196,7 +197,7 @@ static int stage_argv(int argc, char **argv)
 static int try_exec(const char *path, int argc, char **argv)
 {
     uint32_t mem_size = 0;
-    void *entry_ptr = load_pexe_blob(path, &mem_size);
+    void *entry_ptr = load_elf_blob(path, &mem_size);
     if (!entry_ptr)
     {
         return -1;
@@ -228,7 +229,7 @@ static int try_exec(const char *path, int argc, char **argv)
        directory - see paging_map_private_page's own comment - so it's
        safe to memcpy into directly, before this new task ever runs and
        without switching CR3 to reach it.
-       Only copy the bytes load_pexe_blob actually populated
+       Only copy the bytes load_elf_blob actually populated
        (min(PAGE_SIZE, remaining)) rather than a flat 4096 every time -
        pmm_alloc_frame() already zeroed the frame, so leaving the tail
        of the LAST page at that zero fill is both correct (matches what
@@ -319,7 +320,7 @@ static int try_exec(const char *path, int argc, char **argv)
        physical memory backs it. */
     uint32_t user_stack_top = APP_STACK_VADDR + APP_STACK_SIZE;
 
-    int app_id = task_create_app_ring3(dir_phys, (uint32_t)entry_ptr, staged_argc, ring3_argv,
+    pid_t app_id = task_create_app_ring3(dir_phys, (uint32_t)entry_ptr, staged_argc, ring3_argv,
                                         &g_ring3_api, user_stack_top, "app");
     int rc = -1;
     if (app_id >= 0)
@@ -354,7 +355,7 @@ static int try_exec(const char *path, int argc, char **argv)
 }
 
 /* ------------------------------------------------------------------ */
-/* Window manager loader: same pexe format, different syscall table.  */
+/* Window manager loader: same elf format, different syscall table.  */
 /* ------------------------------------------------------------------ */
 static int wm_api_should_quit(void)
 {
@@ -387,7 +388,7 @@ static wm_api_t g_wm_api = {
 
 int wm_try_exec(const char *path, int argc, char **argv)
 {
-    void *entry_ptr = load_pexe_blob(path, 0);
+    void *entry_ptr = load_elf_blob(path, 0);
     if (!entry_ptr)
     {
         return -1;

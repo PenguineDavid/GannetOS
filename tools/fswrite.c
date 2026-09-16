@@ -7,7 +7,7 @@
  * fswrite.c -- host-side tool: formats the GannetOS filesystem if needed,
  *              then injects a file into the image.
  *
- * Usage: fswrite os.img /bin/name file.pexe
+ * Usage: fswrite os.img /bin/name file.elf
  *
  * All constants are derived from the same layout as fs.h.  Previously
  * they were hardcoded independently and drifted out of sync whenever
@@ -171,7 +171,7 @@ int main(int argc, char **argv)
 {
     if (argc != 4)
     {
-        fprintf(stderr, "usage: fswrite os.img /dest/path file.pexe\n");
+        fprintf(stderr, "usage: fswrite os.img /dest/path file.elf\n");
         return 1;
     }
 

@@ -92,13 +92,20 @@ Makefile's own copy.
 - `int wm_try_exec(const char *path, int argc, char **argv);`
 - `void loader_init(void);`
 
-**`pexe.h`** - The `.pexe` executable format (`PEXE_MAGIC`, the on-disk
-header) and `app_api_t`, the syscall-trampoline table every app receives
-as its third argument. If you're adding a new syscall an app should be
-able to call, this struct gets a new function-pointer field, matching
-`kernel/proc/syscall.h`'s enum and `user_trampolines.c`'s trampoline for
-it. Also defines `APP_PRIVATE_VADDR`, the one page every task gets
-privately for free use.
+**`include/elf.h`** - GannetOS's own `.elf` executable format
+(`ELF_MAGIC`, `struct elf_header` - the 16-byte on-disk header mkelf
+prepends and `load_elf_blob` in `loader.c` reads back). Not a real ELF
+file itself - see `tools/mkelf.c`'s own doc comment for how it relates
+to the real, standard ELF the cross linker produces as an intermediate
+step.
+
+**`include/sys/syscall.h`** - `app_api_t`, the syscall-trampoline table
+every app receives as its third argument. If you're adding a new
+syscall an app should be able to call, this struct gets a new
+function-pointer field, matching `kernel/proc/syscall.h`'s enum and
+`user_trampolines.c`'s trampoline for it. Also defines
+`APP_PRIVATE_VADDR`, the one page every task gets privately for free
+use.
 
 **`pipe.h`** - Shell pipeline (`cmd1 | cmd2`) output capture: redirects
 what would otherwise go to the screen into an in-memory buffer.
@@ -223,7 +230,7 @@ primitives a window's own draw callback uses.
 - `void win_fillrect(window_t *win, ...)` / `win_putpixel` / `win_clear` / `win_draw_string` and their `_id`-suffixed equivalents (address a window by its plain integer id instead of a pointer - what `wm_api.h`'s userland syscalls actually use).
 
 **`wm_api.h`** - The window manager's OWN syscall-trampoline table
-(deliberately separate from `pexe.h`'s `app_api_t` - a WM needs a
+(deliberately separate from `sys/syscall.h`'s `app_api_t` - a WM needs a
 graphics/windowing-shaped surface, not a filesystem/network one). A
 window is always addressed by integer `window_id` here, never a kernel
 pointer. Current limitation, by design: opening a window from userland

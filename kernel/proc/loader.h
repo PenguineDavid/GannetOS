@@ -26,7 +26,7 @@
 int loader_exec(const char *name, int argc, char **argv,
                 const char *path_env, const char *cwd);
 
-/* Loads and runs a window manager .pexe at an explicit absolute path (no
+/* Loads and runs a window manager .elf at an explicit absolute path (no
    PATH search - WMs always live in /wm/ and are found there, see the `wm`
    shell command). Blocking: the caller doesn't get control back until the
    WM's own entry point returns, same as a normal app - a WM is expected

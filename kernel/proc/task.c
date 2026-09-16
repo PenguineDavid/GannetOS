@@ -88,7 +88,7 @@ static void task_stacks_init_guards(void)
 }
 
 static int      current_task = -1;
-static int      next_task_id = 0;
+static pid_t    next_task_id = 0;
 static uint32_t current_cr3 = 0; // what's ACTUALLY loaded right now, to skip redundant reloads
 
 void task_init(void)
@@ -114,7 +114,7 @@ void task_init(void)
     current_cr3 = tasks[0].cr3;
 }
 
-int task_create(task_entry_t entry, void *arg, const char *name)
+pid_t task_create(task_entry_t entry, void *arg, const char *name)
 {
     int slot = -1;
     for (int i = 0; i < TASK_MAX_TASKS; i++)
@@ -178,7 +178,7 @@ int task_create(task_entry_t entry, void *arg, const char *name)
     return tasks[slot].id;
 }
 
-int task_create_ring3(uint32_t entry, uint32_t user_stack_top, const char *name, uint32_t *out_private_frame)
+pid_t task_create_ring3(uint32_t entry, uint32_t user_stack_top, const char *name, uint32_t *out_private_frame)
 {
     int slot = -1;
     for (int i = 0; i < TASK_MAX_TASKS; i++)
@@ -252,7 +252,7 @@ int task_create_ring3(uint32_t entry, uint32_t user_stack_top, const char *name,
 
 extern void app_entry_trampoline(void); // isr_wrappers.s
 
-int task_create_app_ring3(uint32_t dir_phys, uint32_t app_main_addr, int argc, char **argv, void *api, uint32_t user_stack_top, const char *name)
+pid_t task_create_app_ring3(uint32_t dir_phys, uint32_t app_main_addr, int argc, char **argv, void *api, uint32_t user_stack_top, const char *name)
 {
     int slot = -1;
     for (int i = 0; i < TASK_MAX_TASKS; i++)
@@ -323,7 +323,7 @@ int task_create_app_ring3(uint32_t dir_phys, uint32_t app_main_addr, int argc, c
 #define SPAWN_CHILD_STACK_VADDR 0x50000000u
 #define SPAWN_CHILD_STACK_PAGES 4
 
-int task_create_ring3_child(uint32_t entry, void *arg, const char *name)
+pid_t task_create_ring3_child(uint32_t entry, void *arg, const char *name)
 {
     int slot = -1;
     for (int i = 0; i < TASK_MAX_TASKS; i++)
@@ -344,7 +344,7 @@ int task_create_ring3_child(uint32_t entry, void *arg, const char *name)
         return -1; // nothing sensible to share code/data FROM
     }
 
-    int parent_id = tasks[current_task].id;
+    pid_t parent_id = tasks[current_task].id;
     uint32_t parent_dir = tasks[current_task].cr3;
 
     uint32_t cr3 = paging_clone_kernel_directory();
@@ -499,7 +499,7 @@ void task_tick(void)
     schedule();
 }
 
-int task_current_id(void)
+pid_t task_current_id(void)
 {
     if (current_task < 0)
     {
@@ -517,7 +517,7 @@ uint32_t task_current_cr3(void)
     return tasks[current_task].cr3;
 }
 
-int task_is_zombie(int id)
+int task_is_zombie(pid_t id)
 {
     for (int i = 0; i < TASK_MAX_TASKS; i++)
     {
@@ -529,7 +529,7 @@ int task_is_zombie(int id)
     return 0;
 }
 
-void task_reap(int id)
+void task_reap(pid_t id)
 {
     for (int i = 0; i < TASK_MAX_TASKS; i++)
     {

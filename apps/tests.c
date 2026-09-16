@@ -3,8 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 
-#include "kernel/proc/pexe.h"
-#include <stdint.h>
+#include <sys/syscall.h>
 
 static app_api_t *g_api;
 static int pass_count = 0;

@@ -54,7 +54,7 @@ SECTIONS
     /* App execution buffer -- placed at fixed address 2MB.
        Apps are linked at this address so absolute refs work. This
        section's real content (exec_buf, loader.c) is only ever used as
-       a kernel-side STAGING buffer now - try_exec() reads a pexe file
+       a kernel-side STAGING buffer now - try_exec() reads a GannetOS .elf file
        in here, then copies it into a fresh, private, per-task physical
        frame at this SAME virtual address (see paging_map_private_page)
        before the app ever runs. The address staying fixed is exactly

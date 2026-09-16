@@ -60,7 +60,7 @@ int main(void)
     check("16 pages needed for a full 64KB app (EXEC_BUF_SIZE)",
           pages_needed(64u * 1024u) == 16);
     check("zero pages needed for a zero mem_size (shouldn't happen in "
-          "practice - load_pexe_blob rejects mem_size==0 - but the "
+          "practice - load_elf_blob rejects mem_size==0 - but the "
           "arithmetic itself shouldn't underflow if it ever did)",
           pages_needed(0) == 0);
 

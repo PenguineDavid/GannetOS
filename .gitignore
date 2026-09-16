@@ -10,7 +10,6 @@
 *.o
 *.elf
 *.bin
-*.pexe
 *.exe
 
 # Toolchain and host-test output

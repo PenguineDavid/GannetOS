@@ -572,7 +572,7 @@ void fs_close(int fd)
 /* ------------------------------------------------------------------ */
 /* fs_read                                                             */
 /* ------------------------------------------------------------------ */
-int fs_read(int fd, void *buf, uint32_t len)
+ssize_t fs_read(int fd, void *buf, uint32_t len)
 {
     if (fd < 0 || fd >= FS_MAX_OPEN || fds[fd].inode_idx < 0)
     {
@@ -623,14 +623,14 @@ int fs_read(int fd, void *buf, uint32_t len)
         mem_copy(out + done, sb + so, (int)tc);
         done += tc;
     }
-    fds[fd].offset += done;
-    return (int)done;
+    fds[fd].offset += (off_t)done;
+    return (ssize_t)done;
 }
 
 /* ------------------------------------------------------------------ */
 /* fs_write                                                            */
 /* ------------------------------------------------------------------ */
-int fs_write(int fd, const void *buf, uint32_t len)
+ssize_t fs_write(int fd, const void *buf, uint32_t len)
 {
     if (fd < 0 || fd >= FS_MAX_OPEN || fds[fd].inode_idx < 0)
     {
@@ -751,13 +751,13 @@ int fs_write(int fd, const void *buf, uint32_t len)
         }
         done += tc;
     }
-    fds[fd].offset += done;
-    if (fds[fd].offset > inode.size)
+    fds[fd].offset += (off_t)done;
+    if ((uint32_t)fds[fd].offset > inode.size)
     {
-        inode.size = fds[fd].offset;
+        inode.size = (uint32_t)fds[fd].offset;
     }
     inode_write(fds[fd].inode_idx, &inode);
-    return (int)done;
+    return (ssize_t)done;
 }
 
 /* ------------------------------------------------------------------ */

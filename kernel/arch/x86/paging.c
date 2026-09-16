@@ -553,7 +553,7 @@ uint32_t paging_map_private_page(uint32_t dir_phys, uint32_t vaddr)
        together, so a page is only ring3-accessible if every level of
        its translation says so. This page is meant to be usable by
        ring3 app code directly (see APP_PRIVATE_VADDR's own comment in
-       pexe.h), so both need it despite this file itself always running
+       sys/syscall.h), so both need it despite this file itself always running
        at ring0. */
     pt[pt_index] = frame | PAGE_PRESENT | PAGE_RW | PAGE_USER;
     return frame;

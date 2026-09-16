@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 
-#include "kernel/proc/pexe.h"
+#include <sys/syscall.h>
 
 int app_main(int argc, char **argv, app_api_t *api)
 {

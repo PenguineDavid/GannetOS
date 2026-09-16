@@ -3,20 +3,11 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 
-#ifndef PEXE_H
-#define PEXE_H
+#ifndef SYS_SYSCALL_H
+#define SYS_SYSCALL_H
 
 #include <stdint.h>
-
-/* Custom bool definition for bare-metal C */
-#ifndef __bool_true_false_are_defined
-#define __bool_true_false_are_defined 1
-typedef _Bool bool;
-#define true  1
-#define false 0
-#endif
-
-#define PEXE_MAGIC 0x45584550u
+#include <sys/types.h>
 
 /* Stage 3 (actual isolation): every task - including whichever task is
    running the currently-loaded app - has its own 4KB page mapped at this
@@ -28,22 +19,15 @@ typedef _Bool bool;
    kernel/task.h. */
 #define APP_PRIVATE_VADDR 0x40000000u
 
-struct pexe_header {
-    uint32_t magic;
-    uint32_t entry_offset;
-    uint32_t mem_size;
-    uint32_t reserved1;
-} __attribute__((packed));
-
 typedef struct
 {
     void (*puts)(const char *s);
     void (*putchar)(char c);
-    void (*puts_col)(const char *s, uint32_t attr);   // now uint32_t
+    void (*puts_col)(const char *s, uint32_t attr);
 
     int (*fs_open)(const char *path, int create);
-    int (*fs_read)(int fd, void *buf, uint32_t len);
-    int (*fs_write)(int fd, const void *buf, uint32_t len);
+    ssize_t (*fs_read)(int fd, void *buf, uint32_t len);
+    ssize_t (*fs_write)(int fd, const void *buf, uint32_t len);
     void (*fs_close)(int fd);
     int (*fs_stat)(int idx, char *name, uint32_t *size, uint8_t *type);
     int (*fs_inode_count)(void);
@@ -88,7 +72,7 @@ typedef struct
     // task_create - see APP_PRIVATE_VADDR above for how to actually
     // observe it having its own private memory. Returns the task id
     // (>= 0), or -1 if the task/directory/frame pool is exhausted.
-    int (*spawn_task)(void (*entry)(void *arg), void *arg);
+    pid_t (*spawn_task)(void (*entry)(void *arg), void *arg);
     // Voluntarily gives up the CPU to another READY task, if any.
     void (*task_yield)(void);
     // Ends the CALLING task. Never returns. Call this from a spawned
@@ -125,7 +109,7 @@ typedef struct
     // refused, -3 no valid HTTP response arrived before the connection
     // closed or the overall timeout was reached.
     int (*http_get)(const char *host, uint16_t port, const char *path,
-                     char *body_buf, uint32_t body_buf_len);
+                    char *body_buf, uint32_t body_buf_len);
 } app_api_t;
 
 typedef int (*app_entry_t)(int argc, char **argv, app_api_t *api);

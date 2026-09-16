@@ -84,14 +84,14 @@ Future work includes full per-process memory privacy, x86_64 support, broader ha
 ## Project layout
 
 ```text
-apps/       userland .pexe applications (echo, ls, ping, fetch, ...)
+apps/       userland .elf applications (echo, ls, ping, fetch, ...)
 boot/       the bootloader (boot.asm)
 filesys/    the on-disk filesystem and ATA driver
 hosttest/   host-side (plain gcc, no QEMU) tests for host-testable logic
 kernel/     the kernel itself - see kernel/README.md
 shell/      the interactive shell and every ring0/ring3 privilege
             boundary crossing - see shell/README.md
-tools/      build-time host tools (pexe packaging, disk image writing)
+tools/      build-time host tools (elf packaging, disk image writing)
 wm/         the tiled window manager
 ```
 

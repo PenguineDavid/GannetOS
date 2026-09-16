@@ -35,14 +35,14 @@ endif
 # Flags
 # ======================================================================
 CFLAGS   = -ffreestanding -O2 -Wall -Wextra -m32 -nostdlib -nostartfiles \
-           -fno-pie -I . -I kernel/arch/x86/include
+           -fno-pie -I include -I . -I kernel/arch/x86/include
 CXXFLAGS = -ffreestanding -O2 -Wall -Wextra -m32 -nostdlib -nostartfiles \
-           -fno-pie -fno-rtti -fno-exceptions -I . -I kernel/arch/x86/include
+           -fno-pie -fno-rtti -fno-exceptions -I include -I . -I kernel/arch/x86/include
 LDFLAGS  = -T linker.ld -m elf_i386
 
 APP_LOAD_ADDR = 0x200000
 APPFLAGS = -ffreestanding -O2 -m32 -nostdlib -nostartfiles \
-           -fno-pie -fno-stack-protector -I . -I kernel/arch/x86/include
+           -fno-pie -fno-stack-protector -I include -I . -I kernel/arch/x86/include
 
 # ======================================================================
 # Directories
@@ -82,13 +82,13 @@ OS_IMG     = os.img
 
 APP_SRCS  := $(wildcard $(APPS_DIR)/*.c)
 APP_NAMES := $(patsubst $(APPS_DIR)/%.c, %, $(APP_SRCS))
-APP_PEXES := $(patsubst %, $(BUILD_DIR)/apps/%.pexe, $(APP_NAMES))
+APP_ELFS  := $(patsubst %, $(BUILD_DIR)/apps/%.elf, $(APP_NAMES))
 
 WM_SRCS   := $(wildcard $(WM_DIR)/*.c)
 WM_NAMES  := $(patsubst $(WM_DIR)/%.c, %, $(WM_SRCS))
-WM_PEXES  := $(patsubst %, $(BUILD_DIR)/wm/%.pexe, $(WM_NAMES))
+WM_ELFS   := $(patsubst %, $(BUILD_DIR)/wm/%.elf, $(WM_NAMES))
 
-MKPEXE    = $(BUILD_DIR)/tools/mkpexe.exe
+MKELF     = $(BUILD_DIR)/tools/mkelf.exe
 FSWRITE   = $(BUILD_DIR)/tools/fswrite.exe
 FMTCHECK  = $(BUILD_DIR)/tools/fmtcheck.exe
 CHECK_LINK_REGIONS = $(BUILD_DIR)/tools/check_link_regions.exe
@@ -101,9 +101,12 @@ HOSTTEST_BINS := $(patsubst $(HOSTTEST_DIR)/%.c, $(BUILD_DIR)/$(HOSTTEST_DIR)/%.
 # ======================================================================
 .PHONY: all clean fullclean run check inject apps wms boot_format flash hosttests run-hosttests
 
-# Keep intermediate .elf files so make inject does not force a relink.
-.SECONDARY: $(patsubst $(BUILD_DIR)/apps/%.pexe, $(BUILD_DIR)/apps/%.what shelf, $(APP_PEXES))
-.SECONDARY: $(patsubst $(BUILD_DIR)/wm/%.pexe, $(BUILD_DIR)/wm/%.elf, $(WM_PEXES))
+# Keep intermediate, real-linked .link.elf files so make inject does not
+# force a relink. These are distinct from the final, GannetOS-format
+# .elf files mkelf produces from them - see the app/wm build rules below
+# for why the two need different extensions despite both being "elf".
+.SECONDARY: $(patsubst $(BUILD_DIR)/apps/%.elf, $(BUILD_DIR)/apps/%.link.elf, $(APP_ELFS))
+.SECONDARY: $(patsubst $(BUILD_DIR)/wm/%.elf, $(BUILD_DIR)/wm/%.link.elf, $(WM_ELFS))
 
 # flash = full rebuild + inject in one step. Use this the first time or
 # whenever you change kernel code or filesystem layout.
@@ -142,7 +145,12 @@ $(KERNEL_BIN): $(KERNEL_ELF)
 	$(if $(POSIX_SHELL),@$(DU) -b $@ 2>/dev/null || ls -l $@,@$(DU) -b $@ 2>nul || dir $@)
 
 # ---- Host tools ------------------------------------------------------
-$(BUILD_DIR)/tools/mkpexe.exe: $(TOOLS_DIR)/mkpexe.c | $(BUILD_DIR)
+# mkelf.exe includes GannetOS's own include/elf.h by relative path
+# ("../include/elf.h", not -I include) - -I include would put our own
+# freestanding <stdio.h> ahead of the host's real one and break this
+# hosted build. elf_header/ELF_MAGIC live there as the single source of
+# truth, shared with the kernel loader that reads mkelf's output back.
+$(BUILD_DIR)/tools/mkelf.exe: $(TOOLS_DIR)/mkelf.c | $(BUILD_DIR)
 	$(call MAKE_DIR,$(BUILD_DIR)/tools)
 	$(HOSTCC) -O2 -o $@ $<
 
@@ -188,30 +196,35 @@ $(BUILD_DIR)/apps/%.o: $(APPS_DIR)/%.c | $(BUILD_DIR)
 	$(call MAKE_DIR,$(BUILD_DIR)/apps)
 	$(CC) $(APPFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/apps/%.elf: $(BUILD_DIR)/apps/%.o
+# %.link.elf is the real, standard ELF the cross linker produces -
+# mkelf's INPUT. %.elf (below) is GannetOS's own flattened format -
+# mkelf's OUTPUT, and what actually gets injected into the OS image.
+# Kept as two different extensions in the same directory since both are
+# genuinely "an elf" now - see tools/mkelf.c's own doc comment.
+$(BUILD_DIR)/apps/%.link.elf: $(BUILD_DIR)/apps/%.o
 	$(LD) -m elf_i386 -Ttext $(APP_LOAD_ADDR) --entry=app_main -o $@ $^
 
-# mkpexe reads e_entry from the ELF directly -- no .bin intermediate needed.
-$(BUILD_DIR)/apps/%.pexe: $(BUILD_DIR)/apps/%.elf $(MKPEXE)
-	$(MKPEXE) $< $@
+# mkelf reads e_entry from the linked ELF directly -- no .bin intermediate needed.
+$(BUILD_DIR)/apps/%.elf: $(BUILD_DIR)/apps/%.link.elf $(MKELF)
+	$(MKELF) $< $@
 
-apps: $(APP_PEXES)
+apps: $(APP_ELFS)
 
 # ---- WM compilation ----------------------------------------------------
-# Same pexe format, same entry symbol and load address as a normal app -
+# Same elf format, same entry symbol and load address as a normal app -
 # only the syscall table (wm_api_t vs app_api_t) and install directory
 # (/wm vs /bin) differ. See kernel/wm_api.h.
 $(BUILD_DIR)/wm/%.o: $(WM_DIR)/%.c | $(BUILD_DIR)
 	$(call MAKE_DIR,$(BUILD_DIR)/wm)
 	$(CC) $(APPFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/wm/%.elf: $(BUILD_DIR)/wm/%.o
+$(BUILD_DIR)/wm/%.link.elf: $(BUILD_DIR)/wm/%.o
 	$(LD) -m elf_i386 -Ttext $(APP_LOAD_ADDR) --entry=app_main -o $@ $^
 
-$(BUILD_DIR)/wm/%.pexe: $(BUILD_DIR)/wm/%.elf $(MKPEXE)
-	$(MKPEXE) $< $@
+$(BUILD_DIR)/wm/%.elf: $(BUILD_DIR)/wm/%.link.elf $(MKELF)
+	$(MKELF) $< $@
 
-wms: $(WM_PEXES)
+wms: $(WM_ELFS)
 
 # ---- OS image --------------------------------------------------------
 $(OS_IMG): $(BUILD_DIR)/boot.bin $(KERNEL_BIN)
@@ -233,18 +246,18 @@ boot_format: $(OS_IMG) $(FMTCHECK)
 
 # ---- inject ----------------------------------------------------------
 inject: apps wms $(FSWRITE)
-	$(FSWRITE) $(OS_IMG) /bin/echo  		$(BUILD_DIR)/apps/echo.pexe
-	$(FSWRITE) $(OS_IMG) /bin/ls    		$(BUILD_DIR)/apps/ls.pexe
-	$(FSWRITE) $(OS_IMG) /bin/read  		$(BUILD_DIR)/apps/read.pexe
-	$(FSWRITE) $(OS_IMG) /bin/write 		$(BUILD_DIR)/apps/write.pexe
-	$(FSWRITE) $(OS_IMG) /bin/rm    		$(BUILD_DIR)/apps/rm.pexe
-	$(FSWRITE) $(OS_IMG) /bin/mkdir 		$(BUILD_DIR)/apps/mkdir.pexe
-	$(FSWRITE) $(OS_IMG) /bin/rmdir 		$(BUILD_DIR)/apps/rmdir.pexe
-	$(FSWRITE) $(OS_IMG) /bin/tests 		$(BUILD_DIR)/apps/tests.pexe
-	$(FSWRITE) $(OS_IMG) /bin/trig  		$(BUILD_DIR)/apps/trig.pexe
-	$(FSWRITE) $(OS_IMG) /bin/ping          $(BUILD_DIR)/apps/ping.pexe
-	$(FSWRITE) $(OS_IMG) /bin/fetch         $(BUILD_DIR)/apps/fetch.pexe
-	$(FSWRITE) $(OS_IMG) /wm/tiled.pexe $(BUILD_DIR)/wm/tiled.pexe
+	$(FSWRITE) $(OS_IMG) /bin/echo  		$(BUILD_DIR)/apps/echo.elf
+	$(FSWRITE) $(OS_IMG) /bin/ls    		$(BUILD_DIR)/apps/ls.elf
+	$(FSWRITE) $(OS_IMG) /bin/read  		$(BUILD_DIR)/apps/read.elf
+	$(FSWRITE) $(OS_IMG) /bin/write 		$(BUILD_DIR)/apps/write.elf
+	$(FSWRITE) $(OS_IMG) /bin/rm    		$(BUILD_DIR)/apps/rm.elf
+	$(FSWRITE) $(OS_IMG) /bin/mkdir 		$(BUILD_DIR)/apps/mkdir.elf
+	$(FSWRITE) $(OS_IMG) /bin/rmdir 		$(BUILD_DIR)/apps/rmdir.elf
+	$(FSWRITE) $(OS_IMG) /bin/tests 		$(BUILD_DIR)/apps/tests.elf
+	$(FSWRITE) $(OS_IMG) /bin/trig  		$(BUILD_DIR)/apps/trig.elf
+	$(FSWRITE) $(OS_IMG) /bin/ping          $(BUILD_DIR)/apps/ping.elf
+	$(FSWRITE) $(OS_IMG) /bin/fetch         $(BUILD_DIR)/apps/fetch.elf
+	$(FSWRITE) $(OS_IMG) /wm/tiled.elf $(BUILD_DIR)/wm/tiled.elf
 	@echo Apps injected. Run 'make run' to boot.
 
 # ---- Utilities -------------------------------------------------------

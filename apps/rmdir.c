@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 
-#include "kernel/proc/pexe.h"
+#include <sys/syscall.h>
 
 // Extract the filename/flag out of a fully qualified path (e.g., "/usr/-r" -> "-r")
 static const char *get_filename(const char *path)

@@ -8,8 +8,8 @@
 
 #include <stdint.h>
 
-/* Syscall table for a userland window manager .pexe. This is deliberately
-   separate from pexe.h's app_api_t (a normal app's syscalls) - a WM needs
+/* Syscall table for a userland window manager .elf. This is deliberately
+   separate from sys/syscall.h's app_api_t (a normal app's syscalls) - a WM needs
    a different, graphics/windowing-shaped surface, and keeping them apart
    means neither has to carry fields it doesn't need.
 

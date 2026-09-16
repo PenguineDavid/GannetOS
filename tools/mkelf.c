@@ -4,12 +4,28 @@
  */
 
 /*
- * mkpexe.c  --  host-side build tool
- * Usage: mkpexe input.elf output.pexe
+ * mkelf.c  --  host-side build tool
+ * Usage: mkelf input.elf output.elf
  *
- * Reads a 32-bit LE ELF produced by the app linker, extracts e_entry to
- * compute the correct entry_offset for the PEXE header, then flattens all
- * PT_LOAD segments into a raw binary and prepends the 16-byte header.
+ * NOTE ON NAMING: "input.elf" here is a REAL 32-bit LE ELF binary
+ * produced by the cross linker (the Elf32_Ehdr/Elf32_Phdr structs below
+ * describe that real, standard ELF format). "output.elf" is GannetOS's
+ * OWN much simpler on-disk format - a 16-byte header (see include/elf.h's
+ * struct elf_header / ELF_MAGIC) followed by a flat, already-relocated
+ * body - which the kernel loader (load_elf_blob in kernel/proc/loader.c)
+ * reads directly into a page-sized buffer and jumps into. It is not a
+ * real ELF file itself; it just shares the name and the "\x7fELF" magic
+ * with include/elf.h's struct now that GannetOS calls its own executable
+ * format ELF too. The Makefile keeps the two apart on disk by building
+ * the real linked ELF as %.link.elf and only naming mkelf's own output
+ * %.elf - see the Makefile's app/wm build rules. This file includes
+ * include/elf.h by relative path ("../include/elf.h"), not -I include,
+ * since -I include would shadow the host's real <stdio.h> with
+ * GannetOS's own freestanding one and break this hosted build.
+ *
+ * Reads the real ELF, extracts e_entry to compute the correct
+ * entry_offset for GannetOS's own elf_header, then flattens all
+ * PT_LOAD segments into a raw binary and prepends that header.
  *
  * The linker MUST be invoked with --entry=app_main so that e_entry points
  * at app_main rather than the default (_start / first symbol).
@@ -24,9 +40,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../include/elf.h"
 
-
-#define PEXE_MAGIC 0x45584550u
 #define PT_LOAD 1
 #define ELFCLASS32 1
 #define ELFDATA2LSB 1
@@ -57,7 +72,7 @@ int main(int argc, char **argv)
 {
     if (argc != 3)
     {
-        fprintf(stderr, "usage: mkpexe input.elf output.pexe\n");
+        fprintf(stderr, "usage: mkelf input.elf output.elf\n");
         return 1;
     }
 
@@ -76,7 +91,7 @@ int main(int argc, char **argv)
         eh.e_ident[4] != ELFCLASS32 ||
         eh.e_ident[5] != ELFDATA2LSB)
     {
-        fprintf(stderr, "mkpexe: %s: not a valid 32-bit LE ELF\n", argv[1]);
+        fprintf(stderr, "mkelf: %s: not a valid 32-bit LE ELF\n", argv[1]);
         fclose(elf);
         return 1;
     }
@@ -106,7 +121,7 @@ int main(int argc, char **argv)
     }
     if (!found_load)
     {
-        fprintf(stderr, "mkpexe: %s: no PT_LOAD segment contains the entry point\n", argv[1]);
+        fprintf(stderr, "mkelf: %s: no PT_LOAD segment contains the entry point\n", argv[1]);
         fclose(elf);
         return 1;
     }
@@ -146,7 +161,7 @@ int main(int argc, char **argv)
     uint8_t *body = (uint8_t *)calloc(1, bin_size ? bin_size : 1);
     if (!body)
     {
-        fprintf(stderr, "mkpexe: out of memory\n");
+        fprintf(stderr, "mkelf: out of memory\n");
         fclose(elf);
         return 1;
     }
@@ -176,13 +191,16 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    uint32_t hdr[4] = {PEXE_MAGIC, entry_offset, mem_size, 0};
-    fwrite(hdr, 4, 4, out);
+    /* GannetOS's own elf_header (include/elf.h) - the single source of
+       truth for this on-disk layout, shared with the kernel loader that
+       reads it back. */
+    struct elf_header hdr = {ELF_MAGIC, entry_offset, mem_size, 0};
+    fwrite(&hdr, sizeof(hdr), 1, out);
     fwrite(body, 1, bin_size, out);
     fclose(out);
     free(body);
 
-    printf("mkpexe: %s -> %s  entry_offset=0x%x  body=%u bytes  mem_size=%u bytes\n",
+    printf("mkelf: %s -> %s  entry_offset=0x%x  body=%u bytes  mem_size=%u bytes\n",
            argv[1], argv[2], entry_offset, bin_size, mem_size);
     return 0;
 }

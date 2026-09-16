@@ -536,7 +536,7 @@ static void wm_command(int argc, char **argv)
                 continue;
             }
 
-            /* basename, minus a trailing .pexe if present */
+            /* basename, minus a trailing .elf if present */
             const char *base = name;
             for (int j = 0; name[j]; j++)
             {
@@ -552,9 +552,9 @@ static void wm_command(int argc, char **argv)
                 display[bi] = base[bi];
                 bi++;
             }
-            if (bi > 5 && streq(display + bi - 5, ".pexe"))
+            if (bi > 4 && streq(display + bi - 4, ".elf"))
             {
-                bi -= 5;
+                bi -= 4;
             }
             display[bi] = '\0';
 
@@ -605,7 +605,7 @@ static void wm_command(int argc, char **argv)
         {
             path[j++] = name[i++];
         }
-        const char *suffix = ".pexe";
+        const char *suffix = ".elf";
         i = 0;
         while (suffix[i])
         {

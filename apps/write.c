@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 
-#include "kernel/proc/pexe.h"
+#include <sys/syscall.h>
 
 // Writes argc-2 space-separated words (argv[2..argc-1]) into out, up to
 // max_length bytes (not counting the NUL). Returns the number of bytes

@@ -7,6 +7,7 @@
 #define FS_H
 
 #include <stdint.h>
+#include <sys/types.h>
 
 #define FS_SUPER_SECTOR 256
 #define FS_INODE_START 257
@@ -46,14 +47,14 @@ struct fs_super
 struct fs_fd
 {
     int inode_idx;
-    uint32_t offset;
+    off_t offset;
 };
 
 /* Core API */
 int fs_init(void);
 int fs_open(const char *path, int create);
-int fs_read(int fd, void *buf, uint32_t len);
-int fs_write(int fd, const void *buf, uint32_t len);
+ssize_t fs_read(int fd, void *buf, uint32_t len);
+ssize_t fs_write(int fd, const void *buf, uint32_t len);
 void fs_close(int fd);
 int fs_find(const char *path);
 int fs_delete(const char *path);

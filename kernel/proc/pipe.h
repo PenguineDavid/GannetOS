@@ -29,7 +29,7 @@ void pipe_putchar(char c);
 /* has been captured via pipe_begin()/pipe_end(), the shell hands that  */
 /* captured string to the NEXT stage's pipe_set_stdin() before running  */
 /* it, so THAT stage's app can read it back via pipe_read_stdin() (or,  */
-/* for a real app, api->read_stdin()/api->has_stdin() - see pexe.h)     */
+/* for a real app, api->read_stdin()/api->has_stdin() - see sys/syscall.h) */
 /* instead of the shell having to know anything about how the app       */
 /* wants its input delivered.                                           */
 /* ------------------------------------------------------------------ */

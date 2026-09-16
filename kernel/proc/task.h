@@ -7,6 +7,7 @@
 #define TASK_H
 
 #include <stdint.h>
+#include <sys/types.h>
 
 // GannetOS has no heap yet, so tasks come from a fixed-size static pool -
 // same convention as loader.c's static exec_buf. Raise this if you need
@@ -22,7 +23,7 @@
 // low-memory range and the real framebuffer's LFB so mapping it can't
 // clobber anything else - see paging_map_private_page's own comment for
 // why that matters. Userland apps see the same address as
-// APP_PRIVATE_VADDR in pexe.h - the two MUST match.
+// APP_PRIVATE_VADDR in sys/syscall.h - the two MUST match.
 #define TASK_PRIVATE_VADDR 0x40000000u
 
 typedef enum
@@ -50,7 +51,7 @@ typedef struct
     uint32_t     cr3;    // this task's own page directory (see paging.h Phase 2)
     task_state_t state;
     char         name[TASK_NAME_MAX];
-    int          id;
+    pid_t        id;
     uint8_t      is_ring3;         // 1 if this task's own code runs at CPL3
     uint32_t     kernel_stack_top; // TSS.esp0 while this task is RUNNING - only meaningful when is_ring3
     // -1 if this task was NOT created via task_create_ring3_child (every
@@ -61,7 +62,7 @@ typedef struct
     // comment on why that ordering matters). Deliberately -1, not 0:
     // task 0 (the boot "main" task - see task_init) is a real, valid
     // id, so 0 can't double as a "no parent" sentinel here.
-    int          parent_id;
+    pid_t        parent_id;
 } task_t;
 
 // Must be called once, before pit_init(). Claims slot 0 for whichever
@@ -76,7 +77,7 @@ void task_init(void);
 // Returns the task id (>= 0) on success, or -1 if the task table is full.
 // entry() should not return; if it does, the task is torn down as if it
 // had called task_exit().
-int task_create(task_entry_t entry, void *arg, const char *name);
+pid_t task_create(task_entry_t entry, void *arg, const char *name);
 
 /* Like task_create, but the new task's own code begins executing at
    CPL3 (ring3) instead of CPL0, via an iret rather than a plain call -
@@ -103,14 +104,14 @@ int task_create(task_entry_t entry, void *arg, const char *name);
    runs, without needing to switch to the new task's own directory
    first. That's how a ring3 task ends up with anything ring3-executable
    to run in the first place - see kernel.c's ring3 smoke test. */
-int task_create_ring3(uint32_t entry, uint32_t user_stack_top, const char *name, uint32_t *out_private_frame);
+pid_t task_create_ring3(uint32_t entry, uint32_t user_stack_top, const char *name, uint32_t *out_private_frame);
 
 /* Spawns a REAL app at ring3: app_main_addr is called as
    app_main_addr(argc, argv, api) at CPL3, using a real cdecl call (see
    app_entry_trampoline/user_app_crt0 in isr_wrappers.s) rather than the
    raw iret task_create_ring3 does - so, unlike task_create_ring3, this
    is safe to use with an ordinary C entry point that expects real
-   arguments, matching pexe.h's app_entry_t signature exactly.
+   arguments, matching sys/syscall.h's app_entry_t signature exactly.
    `dir_phys` is a page directory the CALLER has already obtained from
    paging_clone_kernel_directory() and populated with this app's own
    private code/data (via paging_map_private_page() at APP_LOAD_ADDR)
@@ -132,7 +133,7 @@ int task_create_ring3(uint32_t entry, uint32_t user_stack_top, const char *name,
    than pointing at anything kernel-owned.
    Returns the task id (>= 0) on success, or -1 if the task table is
    full or the TASK_PRIVATE_VADDR mapping fails (frame pool exhausted). */
-int task_create_app_ring3(uint32_t dir_phys, uint32_t app_main_addr, int argc, char **argv, void *api, uint32_t user_stack_top, const char *name);
+pid_t task_create_app_ring3(uint32_t dir_phys, uint32_t app_main_addr, int argc, char **argv, void *api, uint32_t user_stack_top, const char *name);
 
 /* Spawns a ring3 SIBLING of the CURRENTLY RUNNING task: entry(arg) -
    task_entry_t, the same void(*)(void*) signature task_create() uses -
@@ -173,7 +174,7 @@ int task_create_app_ring3(uint32_t dir_phys, uint32_t app_main_addr, int argc, c
    full, the calling task isn't itself a valid ring3 task with a
    private directory to share from, or a mapping fails (pool
    exhausted). */
-int task_create_ring3_child(uint32_t entry, void *arg, const char *name);
+pid_t task_create_ring3_child(uint32_t entry, void *arg, const char *name);
 
 // Voluntarily gives up the CPU to the next READY task, if any. Safe to
 // call with interrupts enabled; disables them only for the duration of
@@ -189,7 +190,7 @@ void task_exit(void);
 void task_tick(void);
 
 // Id of the task currently executing.
-int task_current_id(void);
+pid_t task_current_id(void);
 
 // Page directory (see paging.h Phase 2) of the task currently executing
 // - i.e. tasks[current_task].cr3. Used by SYS_SPAWN_TASK (syscall.c) to
@@ -204,7 +205,7 @@ uint32_t task_current_cr3(void);
    unknown/already-reused id too, so a caller polling in a loop (see
    loader.c's try_exec) naturally stops once the task is gone rather
    than spinning forever on an id that no longer means anything. */
-int task_is_zombie(int id);
+int task_is_zombie(pid_t id);
 
 /* Reclaims a TASK_ZOMBIE task's slot so a future task_create*() call can
    reuse it - task_is_zombie() only ever reports that a task finished,
@@ -228,6 +229,6 @@ int task_is_zombie(int id);
    spawned child's own task-table slot at all before this existed - it
    isn't reclaimed by the child's own zombie status alone, same as any
    other task. */
-void task_reap(int id);
+void task_reap(pid_t id);
 
 #endif
