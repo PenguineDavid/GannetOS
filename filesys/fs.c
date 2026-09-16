@@ -590,7 +590,7 @@ ssize_t fs_read(int fd, void *buf, uint32_t len)
      * unsigned subtraction and produce a huge positive remainder.  Guard it
      * explicitly.
      */
-    if (fds[fd].offset >= inode.size)
+    if ((uint32_t)fds[fd].offset >= inode.size)
     {
         return 0;
     }
