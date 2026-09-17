@@ -88,7 +88,7 @@ The current implementation includes:
 - Framebuffer, terminal, keyboard, mouse, and window-manager foundations
 - RTL8139 networking with ARP, IPv4, ICMP, UDP, TCP, DNS, and HTTP work
 
-Future work includes full per-process memory privacy, x86_64 support, broader hardware support, audio, TLS, and SSH.
+Future work includes x86_64 support, broader hardware support, audio, TLS, and SSH.
 
 ## Project layout
 
