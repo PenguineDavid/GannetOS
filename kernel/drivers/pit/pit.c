@@ -5,7 +5,7 @@
 
 #include "kernel/drivers/pit/pit.h"
 #include "asm/io.h"
-#include "kernel/arch/x86/idt.h"
+#include "arch/idt.h"
 #include "kernel/proc/task.h"
 #include <stdint.h>
 
@@ -16,7 +16,7 @@
 
 static volatile uint32_t ticks = 0;
 
-/* Assembly stub in shell/isr_wrappers.s: sends EOI, calls pit_handler(),
+/* Assembly stub in shell/arch/<arch>/isr_wrappers.S: sends EOI, calls pit_handler(),
    then irets. See the comment there for why EOI happens before the call. */
 extern void pit_isr(void);
 
@@ -42,7 +42,7 @@ void pit_init(uint32_t frequency_hz)
     outb(PIT_CHANNEL0_DATA, (uint8_t)(divisor & 0xFF));
     outb(PIT_CHANNEL0_DATA, (uint8_t)((divisor >> 8) & 0xFF));
 
-    idt_set_gate(IRQ0, (uint32_t)pit_isr, 0x08, 0x8E);
+    idt_set_gate(IRQ0, (uintptr_t)pit_isr, 0x08, 0x8E);
 }
 
 uint32_t pit_ticks(void)

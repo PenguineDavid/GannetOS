@@ -6,7 +6,14 @@
 [bits 16]
 
 KERNEL_OFFSET   equ 0x8000
-SECTORS_TO_LOAD equ 200
+; Kernel image lives in sectors 1..511 (sector 0 = this boot sector,
+; sector 512 = FS_SUPER_SECTOR in filesys/fs.h). This MUST cover the whole
+; of kernel.bin, including the trailing .usertramp page - anything past
+; this many sectors is never read and shows up as zeros in RAM, which ring3
+; then executes as `add [eax], al` until it walks off the page and faults.
+; linker.ld ASSERTs kernel.bin fits in this budget; hosttest/
+; test_boot_sector_budget.c checks this constant against fs.h.
+SECTORS_TO_LOAD equ 511
 
 ; ------------------------------------------------------------------
 ; Fixed memory location where VBE info is stored for the kernel
@@ -125,7 +132,8 @@ start:
 vbe_error:
     cli
     hlt
-    jmp vbe_error
+    jmp $
+
 vbe_done:
 
     ; Enable A20 (fast A20)
@@ -210,7 +218,9 @@ init_pm:
     mov es, ax
     mov fs, ax
     mov gs, ax
-    mov ebp, 0x90000
+    ; Temporary bootstrap stack; kernel_main should switch to a
+    ; kernel-managed stack.
+    mov ebp, 0x1F0000
     mov esp, ebp
 
     ; Enable FPU

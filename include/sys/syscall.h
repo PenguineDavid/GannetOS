@@ -19,6 +19,42 @@
    kernel/task.h. */
 #define APP_PRIVATE_VADDR 0x40000000u
 
+/* Mirrors kernel/drivers/net/transport_protocols/tcp.h's tcp_state_t
+   exactly, position for position - that header is kernel-internal
+   and not something ring3 app code can include, so this is a
+   deliberate duplicate, not an independent definition. If
+   tcp_state_t ever gains, loses, or reorders a value, this enum must
+   be updated to match or app_api_t's tcp_state() will silently
+   report the wrong state to every app that calls it. */
+typedef enum
+{
+    APP_TCP_CLOSED = 0,
+    APP_TCP_LISTEN,
+    APP_TCP_SYN_SENT,
+    APP_TCP_SYN_RECEIVED,
+    APP_TCP_ESTABLISHED,
+    APP_TCP_FIN_WAIT_1,
+    APP_TCP_FIN_WAIT_2,
+    APP_TCP_CLOSE_WAIT,
+    APP_TCP_LAST_ACK
+} app_tcp_state_t;
+
+/* Mirrors kernel/drivers/net/application_layer/ssh.h's struct
+   ssh_probe_result and SSH_PROBE_* codes exactly, for the same
+   reason app_tcp_state_t mirrors tcp_state_t above - that header is
+   kernel-internal. Keep both directions in sync. */
+#define APP_SSH_PROBE_OK                0
+#define APP_SSH_PROBE_ERR_CONNECT      -1
+#define APP_SSH_PROBE_ERR_NO_IDENT     -2
+#define APP_SSH_PROBE_ERR_KEXINIT_SEND -3
+#define APP_SSH_PROBE_ERR_KEXINIT_RECV -4
+
+typedef struct
+{
+    char peer_ident[256];
+    char peer_kex_algorithms[64];
+} app_ssh_probe_result_t;
+
 typedef struct
 {
     void (*puts)(const char *s);
@@ -110,6 +146,45 @@ typedef struct
     // closed or the overall timeout was reached.
     int (*http_get)(const char *host, uint16_t port, const char *path,
                     char *body_buf, uint32_t body_buf_len);
+    // Actively opens a TCP connection to remote_ip:remote_port,
+    // blocking (internally pumping the network stack and yielding,
+    // same as icmp_ping()/http_get() above) for up to a few seconds
+    // for the handshake to finish. Returns a handle >= 0 on success,
+    // or -1 on timeout or an explicit refusal (a RST came back). Raw
+    // TCP, not HTTP - this is what a protocol like SSH needs that
+    // http_get()'s all-in-one request/response wrapper doesn't fit.
+    int (*tcp_connect)(uint32_t remote_ip, uint16_t remote_port);
+    // Sends len bytes on handle, blocking until they're acknowledged
+    // (see kernel/drivers/net/transport_protocols/tcp.h's tcp_send()
+    // for exactly what that means - one segment in flight at a time).
+    // Returns the number of bytes actually sent; less than len only
+    // means the connection died or a send timed out partway through.
+    int (*tcp_send)(int handle, const void *data, uint16_t len);
+    // Non-blocking: copies up to buf_len bytes of whatever's arrived
+    // on handle into buf and returns how many bytes were copied - 0
+    // means nothing is waiting right now, not that the connection is
+    // dead (check tcp_state() for that).
+    uint16_t (*tcp_recv)(int handle, void *buf, uint16_t buf_len);
+    // Starts closing handle (sends a FIN). Does not free the handle
+    // immediately - poll tcp_state() for APP_TCP_CLOSED to know the
+    // close actually finished.
+    void (*tcp_close)(int handle);
+    // Returns handle's current connection state - see app_tcp_state_t
+    // below.
+    app_tcp_state_t (*tcp_state)(int handle);
+
+    // Connects to remote_ip:port and performs the SSH version
+    // exchange plus one KEXINIT round trip (this kernel's own
+    // KEXINIT out, the peer's KEXINIT parsed back) - then closes the
+    // connection. This is transport-layer plumbing ONLY: no key
+    // exchange, no encryption, no authentication happens, and none
+    // of that is implemented yet - don't mistake a successful probe
+    // for a working SSH session. Returns APP_SSH_PROBE_OK on a clean
+    // round trip (out is filled with whatever was received along
+    // the way regardless of the return value - check the return
+    // value, not whether out looks empty), or one of the
+    // APP_SSH_PROBE_ERR_* codes above.
+    int (*ssh_probe)(uint32_t remote_ip, uint16_t port, app_ssh_probe_result_t *out);
 } app_api_t;
 
 typedef int (*app_entry_t)(int argc, char **argv, app_api_t *api);

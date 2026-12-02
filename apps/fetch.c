@@ -5,21 +5,22 @@
 
 #include <sys/syscall.h>
 
-/* fetch: downloads one file over plain HTTP (no TLS support in the
-   network stack yet - see kernel/drivers/net/application_layer/http.h)
-   and saves the response body to the filesystem.
+/* fetch: downloads one file over HTTP and saves the response body to the
+    filesystem.
 
    usage: fetch <url> [output_file]
 
-   <url> is "[http://]host[:port][/path]" - the scheme is optional and
-   only "http://" is accepted (there's nothing to strip a "https://"
-   down to, so it's left as part of the hostname and will just fail DNS
-   resolution, which is an honest failure mode for a stack with no TLS).
-   Port defaults to 80, path defaults to "/". If [output_file] is
-   omitted, the last path segment is used (falling back to
-   "index.html" if the path is empty or ends in "/"). */
+    <url> is "[http://]host[:port][/path]". HTTPS is unsupported.
+    Port defaults to 80; path defaults to "/".
+
+   [output_file] is resolved against the shell's current directory (by the
+   shell, before this app starts). If it is omitted, or names a directory,
+   the file is saved in that directory (the current one when omitted) under
+   the URL's last path segment, falling back to "index.html" if the path is
+   empty or ends in "/". */
 
 #define URL_PART_MAX 128
+#define OUT_PATH_MAX 128 /* FS_NAME_MAX in filesys/fs.h: an inode stores the full path */
 #define BODY_BUF_SIZE 8192 /* matches HTTP_MAX_RESPONSE in http.c - no
                                point asking for more than the kernel
                                will ever hand back in one call */
@@ -45,6 +46,11 @@ static int parse_unsigned_integer(const char *text, int *value)
     while (*text)
     {
         if (*text < '0' || *text > '9')
+        {
+            return 0;
+        }
+        if (parsed_value > 6553 ||
+            (parsed_value == 6553 && *text > '5'))
         {
             return 0;
         }
@@ -81,10 +87,21 @@ static void print_unsigned_integer(app_api_t *api, uint32_t value)
 static int parse_url(const char *url, char *host, int *port, char *path)
 {
     const char *cursor = url;
-    if (cursor[0] == 'h' && cursor[1] == 't' && cursor[2] == 't' && cursor[3] == 'p' && cursor[4] == ':' &&
+    if (cursor[0] == 'h' && cursor[1] == 't' && cursor[2] == 't' &&
+        cursor[3] == 'p' && cursor[4] == ':' &&
         cursor[5] == '/' && cursor[6] == '/')
     {
         cursor += 7;
+    }
+    else
+    {
+        for (const char *scheme = cursor; *scheme && *scheme != '/'; scheme++)
+        {
+            if (scheme[0] == ':' && scheme[1] == '/' && scheme[2] == '/')
+            {
+                return 0;
+            }
+        }
     }
 
     /* host[:port] runs up to the first '/', or the end of the string. */
@@ -100,14 +117,19 @@ static int parse_url(const char *url, char *host, int *port, char *path)
         }
         else if (reading_port)
         {
-            if (port_length < (int)sizeof(port_text) - 1)
+            if (port_length >= (int)sizeof(port_text) - 1)
             {
-                port_text[port_length++] = *cursor;
+                return 0;
             }
+            port_text[port_length++] = *cursor;
         }
         else if (host_length < URL_PART_MAX - 1)
         {
             host[host_length++] = *cursor;
+        }
+        else
+        {
+            return 0;
         }
         cursor++;
     }
@@ -123,18 +145,24 @@ static int parse_url(const char *url, char *host, int *port, char *path)
     if (port_length > 0)
     {
         int parsed_port;
-        if (parse_unsigned_integer(port_text, &parsed_port) && parsed_port > 0 && parsed_port <= 65535)
+        if (!parse_unsigned_integer(port_text, &parsed_port) ||
+            parsed_port <= 0 || parsed_port > 65535)
         {
-            *port = parsed_port;
+            return 0;
         }
+        *port = parsed_port;
     }
 
     /* Whatever's left (starting at '/', or nothing) is the path. */
     if (*cursor == '/')
     {
         int path_length = 0;
-        while (*cursor && path_length < URL_PART_MAX - 1)
+        while (*cursor)
         {
+            if (path_length >= URL_PART_MAX - 1)
+            {
+                return 0;
+            }
             path[path_length++] = *cursor++;
         }
         path[path_length] = '\0';
@@ -200,21 +228,55 @@ int app_main(int argc, char **argv, app_api_t *api)
     int port;
     if (!parse_url(argv[1], host, &port, path))
     {
-        api->puts_col("could not parse url\n", api->col_red);
+        api->puts_col("invalid URL or unsupported scheme (HTTP only)\n", api->col_red);
         return 1;
     }
 
-    char out_name_buf[URL_PART_MAX];
-    const char *out_name;
-    if (argc >= 3)
+    /* Where to save. The shell has already turned a relative [output_file]
+       into an absolute path (and passes the current directory when none was
+       given), so the cases are: a directory, which gets the URL's last path
+       segment appended, or a full file path, used as-is. A path that is not
+       absolute would be stored as a bare entry with no parent directory -
+       it would "save" fine, then be invisible to read, ls and rm - so it is
+       refused instead of silently accepted. With no argument at all (not
+       launched by the shell) the file goes in the root directory. */
+    char default_name[URL_PART_MAX];
+    default_filename(path, default_name);
+
+    const char *requested = argc >= 3 ? argv[2] : "/";
+    if (requested[0] != '/')
     {
-        out_name = argv[2];
+        api->puts_col("output path must be absolute\n", api->col_red);
+        return 1;
     }
-    else
+
+    char out_name_buf[OUT_PATH_MAX];
+    int out_length = 0;
+    while (requested[out_length] && out_length < OUT_PATH_MAX - 1)
     {
-        default_filename(path, out_name_buf);
-        out_name = out_name_buf;
+        out_name_buf[out_length] = requested[out_length];
+        out_length++;
     }
+    out_name_buf[out_length] = '\0';
+    if (requested[out_length] != '\0')
+    {
+        api->puts_col("output path too long\n", api->col_red);
+        return 1;
+    }
+
+    if (api->fs_isdir(out_name_buf))
+    {
+        if (out_length > 1 && out_name_buf[out_length - 1] != '/')
+        {
+            out_name_buf[out_length++] = '/';
+        }
+        for (int i = 0; default_name[i] && out_length < OUT_PATH_MAX - 1; i++)
+        {
+            out_name_buf[out_length++] = default_name[i];
+        }
+        out_name_buf[out_length] = '\0';
+    }
+    const char *out_name = out_name_buf;
 
     api->puts("Fetching http://");
     api->puts(host);
@@ -226,7 +288,8 @@ int app_main(int argc, char **argv, app_api_t *api)
     api->puts(path);
     api->puts(" ...\n");
 
-    int status = api->http_get(host, (uint16_t)port, path, body_buf, sizeof(body_buf));
+    int status = api->http_get(host, (uint16_t)port, path,
+                               body_buf, sizeof(body_buf));
 
     if (status < 0)
     {
@@ -239,7 +302,8 @@ int app_main(int argc, char **argv, app_api_t *api)
                 api->puts_col("connection failed or was refused\n", api->col_red);
                 break;
             default:
-                api->puts_col("no valid response received (timed out)\n", api->col_red);
+                api->puts_col("no valid response received (timed out)\n",
+                              api->col_red);
                 break;
         }
         return 1;
@@ -256,15 +320,25 @@ int app_main(int argc, char **argv, app_api_t *api)
         return status >= 200 && status < 300 ? 0 : 1;
     }
 
+    api->puts("body bytes: ");
+    print_unsigned_integer(api, body_length);
+    api->puts("\ndeleting old output if present...\n");
     api->fs_delete(out_name); /* fs_open(..., 1) may not truncate an existing file */
+    api->puts("creating output...\n");
     int file_descriptor = api->fs_open(out_name, 1);
     if (file_descriptor < 0)
     {
         api->puts_col("could not open output file\n", api->col_red);
         return 1;
     }
-    api->fs_write(file_descriptor, body_buf, body_length);
+    api->puts("writing output...\n");
+    ssize_t bytes_written = api->fs_write(file_descriptor, body_buf, body_length);
     api->fs_close(file_descriptor);
+    if (bytes_written != (ssize_t)body_length)
+    {
+        api->puts_col("file write failed or was incomplete\n", api->col_red);
+        return 1;
+    }
 
     if (status >= 200 && status < 300)
     {

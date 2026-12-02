@@ -236,28 +236,49 @@ static inline uint32_t fb_convert_color(uint32_t color)
 // Framebuffer functions
 // ------------------------------------------------------------------
 
-void fb_init(void)
+void fb_init_with_info(const fb_info_t *info)
 {
-    uint32_t *src = (uint32_t*)0x5000;
-    fb_info.phys_base = src[0];
-    fb_info.width     = src[1];
-    fb_info.height    = src[2];
-    fb_info.bpp       = src[3];
-
-    // Recompute pitch instead of trusting the bootloader's value.
-    // Round bpp up to a whole byte count (15bpp still occupies 2 bytes).
-    fb_info.pitch     = fb_info.width * ((fb_info.bpp + 7) / 8);
-
-    // Read colour masks from bootloader
-    fb_info.red_mask_size   = src[5];
-    fb_info.red_field_pos   = src[6];
-    fb_info.green_mask_size = src[7];
-    fb_info.green_field_pos = src[8];
-    fb_info.blue_mask_size  = src[9];
-    fb_info.blue_field_pos  = src[10];
+    // For platforms where the firmware, not a boot sector, allocated the
+    // framebuffer (the Raspberry Pi's GPU does it through a mailbox call).
+    // The caller has already worked out every field, pitch included.
+    fb_info.phys_base       = info->phys_base;
+    fb_info.width           = info->width;
+    fb_info.height          = info->height;
+    fb_info.bpp             = info->bpp;
+    fb_info.pitch           = info->pitch;
+    fb_info.red_mask_size   = info->red_mask_size;
+    fb_info.red_field_pos   = info->red_field_pos;
+    fb_info.green_mask_size = info->green_mask_size;
+    fb_info.green_field_pos = info->green_field_pos;
+    fb_info.blue_mask_size  = info->blue_mask_size;
+    fb_info.blue_field_pos  = info->blue_field_pos;
 
     fb_clear(0x000000);
     fb_swap();
+}
+
+void fb_init(void)
+{
+    uint32_t *src = (uint32_t*)0x5000;
+    fb_info_t info;
+    info.phys_base = src[0];
+    info.width     = src[1];
+    info.height    = src[2];
+    info.bpp       = src[3];
+
+    // Recompute pitch instead of trusting the bootloader's value.
+    // Round bpp up to a whole byte count (15bpp still occupies 2 bytes).
+    info.pitch     = info.width * ((info.bpp + 7) / 8);
+
+    // Read colour masks from bootloader
+    info.red_mask_size   = src[5];
+    info.red_field_pos   = src[6];
+    info.green_mask_size = src[7];
+    info.green_field_pos = src[8];
+    info.blue_mask_size  = src[9];
+    info.blue_field_pos  = src[10];
+
+    fb_init_with_info(&info);
 }
 
 // Number of whole bytes one pixel occupies for the current mode. 24bpp is
@@ -322,7 +343,7 @@ void fb_clear(uint32_t color)
 void fb_swap(void)
 {
     uint32_t bytes = fb_info.height * fb_info.pitch;
-    uint8_t *dst = (uint8_t*)fb_info.phys_base;
+    uint8_t *dst = (uint8_t*)(uintptr_t)fb_info.phys_base;
     uint8_t *src = back_buffer;
     for (uint32_t i = 0; i < bytes; i++)
     {

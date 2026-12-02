@@ -15,8 +15,8 @@ void shell_handle_key(int key); /* special keys from keyboard.h defines */
    kernel's main loop instead of from inside the ISR. Interrupt gates
    clear IF on entry and don't restore it until iret, so running a
    command synchronously from ISR context would mean any app that itself
-   needs to block waiting for further keyboard input (see kernel/loader.c,
-   shell/keyboard.c's raw input mode) could never receive it -- no
+   needs to block waiting for further keyboard input (see kernel/proc/loader.c,
+   kernel/drivers/keyboard/keyboard.c's raw input mode) could never receive it -- no
    interrupt, including the very next keystroke, could ever reach the
    CPU to wake it back up. See kernel/kernel.c's main loop. */
 int shell_has_pending_command(void);

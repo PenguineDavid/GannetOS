@@ -5,6 +5,7 @@
 
 #include "filesys/ata.h"
 #include "asm/io.h"
+#include "asm/dbg.h"
 #include <stdint.h>
 
 /* Primary ATA bus, master drive */
@@ -42,6 +43,23 @@ static int ata_wait_not_busy(void)
         }
     }
     return 0;
+}
+
+static int ata_wait_complete(void)
+{
+    int timeout = 0x100000;
+    for (;;)
+    {
+        uint8_t status = inb(ATA_STATUS);
+        if (!(status & ATA_SR_BSY))
+        {
+            return (status & (ATA_SR_ERR | ATA_SR_DF)) ? -1 : 0;
+        }
+        if (--timeout == 0)
+        {
+            return -1;
+        }
+    }
 }
 
 /*
@@ -87,6 +105,7 @@ int ata_read_sector(uint32_t lba, uint8_t *buf)
     /* Wait for drive to be idle before sending the command. */
     if (ata_wait_not_busy() != 0)
     {
+        dbg_line("ATA R busy-timeout st=", inb(ATA_STATUS));
         return -1;
     }
 
@@ -100,6 +119,8 @@ int ata_read_sector(uint32_t lba, uint8_t *buf)
      */
     if (ata_wait_drq() != 0)
     {
+        dbg_line("ATA R drq-fail lba=", lba);
+        dbg_line("ATA R drq-fail st=", inb(ATA_STATUS));
         return -1;
     }
 
@@ -115,16 +136,20 @@ int ata_read_sector(uint32_t lba, uint8_t *buf)
 
 int ata_write_sector(uint32_t lba, const uint8_t *buf)
 {
+    dbg_line("ATA W begin lba=", lba);
     if (ata_wait_not_busy() != 0)
     {
+        dbg_line("ATA W busy-timeout st=", inb(ATA_STATUS));
         return -1;
     }
 
     ata_setup_lba(lba, ATA_CMD_WRITE);
+    dbg_str("ATA W cmd-issued\n");
 
     /* For writes, DRQ signals the drive is ready to accept data. */
     if (ata_wait_drq() != 0)
     {
+        dbg_line("ATA W drq-fail st=", inb(ATA_STATUS));
         return -1;
     }
 
@@ -134,9 +159,19 @@ int ata_write_sector(uint32_t lba, const uint8_t *buf)
         uint16_t val = words[i];
         asm volatile("outw %0, %1" : : "a"(val), "Nd"((uint16_t)ATA_DATA));
     }
+    dbg_str("ATA W data-sent\n");
 
-    /* Flush write cache and wait for completion. */
+    /* Finish the sector command before issuing another command on this bus. */
+    if (ata_wait_complete() != 0)
+    {
+        dbg_line("ATA W complete-fail st=", inb(ATA_STATUS));
+        return -1;
+    }
+    dbg_str("ATA W sector-done\n");
+
+    /* Flush write cache and propagate timeout/device errors. */
     outb(ATA_COMMAND, ATA_CMD_FLUSH);
-    ata_wait_not_busy();
-    return 0;
+    int rc = ata_wait_complete();
+    dbg_line("ATA W flush rc=", (uint32_t)rc);
+    return rc;
 }

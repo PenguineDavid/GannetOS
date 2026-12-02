@@ -9,11 +9,13 @@
 #include "kernel/drivers/net/include/net_byteorder.h"
 #include "kernel/proc/task.h"
 #include "kernel/drivers/pit/pit.h"
+#include "kernel/ui/terminal.h"
 
 #define DNS_HDR_LEN        12
 #define DNS_PORT           53
 #define DNS_MAX_PACKET     512 /* classic UDP DNS message size limit, no EDNS0 support */
-#define DNS_TIMEOUT_TICKS  300 /* 3s at pit_init(100) - see kernel.c */
+#define DNS_TIMEOUT_TICKS  200 /* 2s per attempt at pit_init(100) - see kernel.c */
+#define DNS_MAX_ATTEMPTS   3   /* a single lost or slow lookup (common through QEMU's DNS proxy) must not fail the whole fetch */
 
 /* RFC 1035 header, network byte order. packed so sizeof() is exactly
    DNS_HDR_LEN. */
@@ -39,6 +41,38 @@ struct dns_rr_fixed
 } __attribute__((packed));
 
 static uint32_t resolver_ip;
+
+/* Says why a lookup failed. fetch only reports "could not resolve host",
+   which cannot tell a dead resolver from a missing name. code < 0 means
+   there is no numeric detail. */
+static void dns_note(const char *what, const char *host, int code)
+{
+    terminal_puts("[dns] ", TERMINAL_YELLOW);
+    terminal_puts(what, TERMINAL_YELLOW);
+    terminal_puts(host, TERMINAL_YELLOW);
+    if (code >= 0)
+    {
+        char digits[8];
+        int n = 0;
+        do
+        {
+            digits[n++] = (char)('0' + code % 10);
+            code /= 10;
+        } while (code > 0 && n < 7);
+        char text[12];
+        int o = 0;
+        text[o++] = ' ';
+        text[o++] = '(';
+        while (n > 0)
+        {
+            text[o++] = digits[--n];
+        }
+        text[o++] = ')';
+        text[o] = '\0';
+        terminal_puts(text, TERMINAL_YELLOW);
+    }
+    terminal_puts("\n", TERMINAL_YELLOW);
+}
 
 void dns_init(uint32_t r)
 {
@@ -222,28 +256,41 @@ int dns_resolve(const char *hostname, uint32_t *ip_out)
     query[pos++] = 0x00;
     query[pos++] = 0x01; /* QCLASS = IN */
 
-    if (!udp_send(resolver_ip, local_port, DNS_PORT, query, pos))
-    {
-        udp_socket_close(sock);
-        return 0;
-    }
-
     uint8_t response[DNS_MAX_PACKET];
     uint16_t resp_len = 0;
-    uint32_t start = pit_ticks();
-    while (resp_len == 0)
+    for (int attempt = 0; attempt < DNS_MAX_ATTEMPTS && resp_len == 0; attempt++)
     {
-        ethernet_poll();
-        uint32_t from_ip;
-        uint16_t from_port;
-        resp_len = udp_socket_recv(sock, response, sizeof(response), &from_ip, &from_port);
-        if (resp_len == 0)
+        if (!udp_send(resolver_ip, local_port, DNS_PORT, query, pos))
         {
-            task_yield();
-            if (pit_ticks() - start > DNS_TIMEOUT_TICKS)
+            if (attempt == 0)
             {
                 udp_socket_close(sock);
+                dns_note("could not send the query for ", hostname, -1);
                 return 0;
+            }
+            continue; /* a later send can fail transiently (e.g. ARP); keep waiting out the attempts */
+        }
+
+        uint32_t start = pit_ticks();
+        while (resp_len == 0 && pit_ticks() - start <= DNS_TIMEOUT_TICKS)
+        {
+            ethernet_poll();
+            uint32_t from_ip;
+            uint16_t from_port;
+            uint16_t got = udp_socket_recv(sock, response, sizeof(response), &from_ip, &from_port);
+            if (got == 0)
+            {
+                task_yield();
+                continue;
+            }
+            /* Only an answer to THIS query counts. A stray or late packet
+               (for example a duplicate answer to an earlier attempt) is
+               discarded and the wait continues, rather than failing the
+               whole lookup. */
+            if (got >= DNS_HDR_LEN &&
+                ntohs(((const struct dns_header *)response)->id) == txid)
+            {
+                resp_len = got;
             }
         }
     }
@@ -251,13 +298,10 @@ int dns_resolve(const char *hostname, uint32_t *ip_out)
 
     if (resp_len < DNS_HDR_LEN)
     {
-        return 0;
+        dns_note("no answer from the resolver after 3 attempts for ", hostname, -1);
+        return 0; /* no answer after every attempt */
     }
     const struct dns_header *rh = (const struct dns_header *)response;
-    if (ntohs(rh->id) != txid)
-    {
-        return 0; /* stray or duplicate packet - not our query */
-    }
     uint16_t flags = ntohs(rh->flags);
     if (!(flags & 0x8000))
     {
@@ -265,12 +309,14 @@ int dns_resolve(const char *hostname, uint32_t *ip_out)
     }
     if ((flags & 0x000F) != 0)
     {
+        dns_note("resolver returned an error (3 = no such name) for ", hostname, (int)(flags & 0x000F));
         return 0; /* RCODE nonzero - NXDOMAIN or another server-side error */
     }
 
     uint16_t ancount = ntohs(rh->ancount);
     if (ancount == 0)
     {
+        dns_note("the answer had no records for ", hostname, -1);
         return 0;
     }
 
@@ -309,5 +355,6 @@ int dns_resolve(const char *hostname, uint32_t *ip_out)
         offset = (uint16_t)(rdata_offset + rdlen); /* not an A record (CNAME, AAAA, etc.) - skip its RDATA and keep looking */
     }
 
+    dns_note("the answer had no IPv4 address for ", hostname, -1);
     return 0; /* no A record among the answers */
 }

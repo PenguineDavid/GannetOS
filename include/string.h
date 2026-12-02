@@ -1,3 +1,8 @@
+/*
+ * Copyright (C) 2026 David S
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+
 #ifndef _STRING_H
 #define _STRING_H
 

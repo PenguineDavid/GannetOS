@@ -12,7 +12,12 @@
 #include "kernel/drivers/pit/pit.h"
 
 #define TCP_MAX_CONNS     4
-#define TCP_RX_BUF_SIZE   2048
+/* Sized so a burst of about 10 segments from the peer fits without closing
+   the window: the sender assumes MSS 536 because this stack sends no MSS
+   option. This size was originally chosen for a TLS server's first flight
+   (about 5 KB with a Let's Encrypt chain); TLS has since been removed from
+   fetch (see TODO.md), but a plain HTTP response benefits from the same room. */
+#define TCP_RX_BUF_SIZE   8192
 #define TCP_MAX_SEGMENT   536  /* the classic default MSS for a connection that never negotiated one */
 
 #define TCP_RETRANSMIT_TIMEOUT_TICKS 200  /* 2s at pit_init(100) - see kernel.c */
@@ -65,6 +70,7 @@ struct tcp_conn
     uint16_t rx_head;
     uint16_t rx_tail;
     uint16_t rx_count;
+    uint16_t adv_window; /* receive window most recently advertised to the peer, to know when tcp_recv() has opened it enough to be worth announcing */
 
     int peer_fin_received; /* set the moment the peer's FIN is processed, even if our own side isn't done closing yet */
     int pending_accept;    /* 1 once handshake completes on a connection spawned from a LISTEN - cleared by tcp_accept() */
@@ -187,7 +193,8 @@ static void build_and_send(struct tcp_conn *c, uint32_t seq, uint8_t flags,
     hdr->ack         = htonl((flags & TCP_FLAG_ACK) ? c->recv_next : 0);
     hdr->data_offset = (uint8_t)((TCP_HDR_LEN / 4) << 4);
     hdr->flags       = flags;
-    hdr->window      = htons((uint16_t)(TCP_RX_BUF_SIZE - c->rx_count));
+    c->adv_window    = (uint16_t)(TCP_RX_BUF_SIZE - c->rx_count);
+    hdr->window      = htons(c->adv_window);
     hdr->checksum    = 0;
     hdr->urgent_ptr  = 0;
 
@@ -418,6 +425,23 @@ uint16_t tcp_recv(int handle, void *buf, uint16_t buf_len)
         c->rx_head = (uint16_t)((c->rx_head + 1) % TCP_RX_BUF_SIZE);
     }
     c->rx_count = (uint16_t)(c->rx_count - n);
+
+    /* Window update. The peer only learns our window from the ACKs we
+       send, and those are sent when data ARRIVES. If the buffer filled up
+       the last ACK advertised a (near) zero window, and without this the
+       peer would sit idle until its own slow zero-window-probe timer fired
+       - seconds per stall on a real server. Announce the reopened window
+       once it has grown by at least one segment (RFC 1122 4.2.3.3). */
+    if (n > 0 &&
+        (c->state == TCP_ESTABLISHED || c->state == TCP_FIN_WAIT_1 ||
+         c->state == TCP_FIN_WAIT_2 || c->state == TCP_CLOSE_WAIT))
+    {
+        uint32_t window = (uint32_t)(TCP_RX_BUF_SIZE - c->rx_count);
+        if (window >= (uint32_t)c->adv_window + TCP_MAX_SEGMENT)
+        {
+            send_ack(c);
+        }
+    }
     return n;
 }
 

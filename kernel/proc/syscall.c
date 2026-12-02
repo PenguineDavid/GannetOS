@@ -4,19 +4,22 @@
  */
 
 #include "kernel/proc/syscall.h"
-#include "kernel/arch/x86/idt.h"
-#include "kernel/arch/x86/gdt.h"
+#include "arch/idt.h"
+#include "arch/gdt.h"
 #include "kernel/ui/terminal.h"
 #include "kernel/drivers/keyboard/keyboard.h"
 #include "kernel/proc/task.h"
 #include "kernel/proc/pipe.h"
 #include "filesys/fs.h"
+#include "asm/dbg.h"
 #include "kernel/drivers/rtc/rtc.h"
 #include "kernel/drivers/net/application_layer/dns.h"
 #include "kernel/drivers/net/internet_layer/icmp.h"
 #include "kernel/drivers/net/application_layer/http.h"
+#include "kernel/drivers/net/transport_protocols/tcp.h"
+#include "kernel/drivers/net/application_layer/ssh.h"
 
-/* Implemented in shell/isr_wrappers.s. */
+/* Implemented in shell/arch/<arch>/isr_wrappers.S. */
 extern void syscall_isr(void);
 
 typedef uint32_t (*syscall_fn_t)(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5);
@@ -56,8 +59,8 @@ static int addr_range_in(uint32_t ptr, uint32_t len, uint32_t start, uint32_t en
    touching it. */
 static int user_range_ok(uint32_t ptr, uint32_t len)
 {
-    return addr_range_in(ptr, len, (uint32_t)__appbuf_start, (uint32_t)__appbuf_end) ||
-           addr_range_in(ptr, len, (uint32_t)__appstack_start, (uint32_t)__appstack_end);
+    return addr_range_in(ptr, len, (uintptr_t)__appbuf_start, (uintptr_t)__appbuf_end) ||
+           addr_range_in(ptr, len, (uintptr_t)__appstack_start, (uintptr_t)__appstack_end);
 }
 
 /* Same idea for a NUL-terminated string argument: ptr must be
@@ -68,8 +71,8 @@ static int user_range_ok(uint32_t ptr, uint32_t len)
    kernel memory. */
 static int user_str_ok(uint32_t ptr)
 {
-    uint32_t appbuf_start = (uint32_t)__appbuf_start, appbuf_end = (uint32_t)__appbuf_end;
-    uint32_t appstack_start = (uint32_t)__appstack_start, appstack_end = (uint32_t)__appstack_end;
+    uint32_t appbuf_start = (uintptr_t)__appbuf_start, appbuf_end = (uintptr_t)__appbuf_end;
+    uint32_t appstack_start = (uintptr_t)__appstack_start, appstack_end = (uintptr_t)__appstack_end;
     uint32_t region_end;
     if (ptr >= appbuf_start && ptr < appbuf_end)
     {
@@ -85,7 +88,7 @@ static int user_str_ok(uint32_t ptr)
     }
     for (uint32_t p = ptr; p < region_end; p++)
     {
-        if (*(const volatile uint8_t *)p == 0)
+        if (*(const volatile uint8_t *)(uintptr_t)p == 0)
         {
             return 1;
         }
@@ -115,7 +118,7 @@ static uint32_t sys_puts(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uin
     {
         return (uint32_t)-1;
     }
-    const char *s = (const char *)a1;
+    const char *s = (const char *)(uintptr_t)a1;
     /* Matches the pipe-redirection behaviour loader.c's api_puts had
        before ring3 apps went through this syscall instead of calling
        that function directly - a piped app (e.g. `ls | grep x`) needs
@@ -155,7 +158,7 @@ static uint32_t sys_puts_col(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4,
     {
         return (uint32_t)-1;
     }
-    const char *s = (const char *)a1;
+    const char *s = (const char *)(uintptr_t)a1;
     if (pipe_active())
     {
         while (*s)
@@ -202,18 +205,18 @@ static uint32_t sys_spawn_task(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a
        privilege level: a ring3 app could turn any address in its own
        code into a kernel-privileged task on demand. a2 (arg) is
        delivered to entry as a real cdecl argument via
-       ring3_entry_arg_trampoline/user_task_arg_crt0 (isr_wrappers.s) -
+       ring3_entry_arg_trampoline/user_task_arg_crt0 (isr_wrappers.S) -
        opaque to the kernel, task_create_ring3_child() only ever passes
        it through, never dereferences it - so it needs no validation of
        its own here, same as it needed none when task_create() handled
        it before. See task_create_ring3_child's own doc comment in
        task.h for the ordering guarantee task_reap() now enforces
        around a spawned child outliving its parent. */
-    if (!addr_range_in(a1, 1, (uint32_t)__appbuf_start, (uint32_t)__appbuf_end))
+    if (!addr_range_in(a1, 1, (uintptr_t)__appbuf_start, (uintptr_t)__appbuf_end))
     {
         return (uint32_t)-1;
     }
-    return (uint32_t)task_create_ring3_child(a1, (void *)a2, "syscall_task");
+    return (uint32_t)task_create_ring3_child(a1, (void *)(uintptr_t)a2, "syscall_task");
 }
 
 /* ------------------------------------------------------------------ */
@@ -223,11 +226,12 @@ static uint32_t sys_spawn_task(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a
 static uint32_t sys_fs_open(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)
 {
     (void)a3; (void)a4; (void)a5;
+    terminal_update();
     if (!user_str_ok(a1))
     {
         return (uint32_t)-1;
     }
-    return (uint32_t)fs_open((const char *)a1, (int)a2);
+    return (uint32_t)fs_open((const char *)(uintptr_t)a1, (int)a2);
 }
 
 static uint32_t sys_fs_read(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)
@@ -237,17 +241,18 @@ static uint32_t sys_fs_read(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, 
     {
         return (uint32_t)-1;
     }
-    return (uint32_t)fs_read((int)a1, (void *)a2, a3);
+    return (uint32_t)fs_read((int)a1, (void *)(uintptr_t)a2, a3);
 }
 
 static uint32_t sys_fs_write(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)
 {
     (void)a4; (void)a5;
+    terminal_update();
     if (!user_range_ok(a2, a3))
     {
         return (uint32_t)-1;
     }
-    return (uint32_t)fs_write((int)a1, (const void *)a2, a3);
+    return (uint32_t)fs_write((int)a1, (const void *)(uintptr_t)a2, a3);
 }
 
 static uint32_t sys_fs_close(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)
@@ -270,7 +275,7 @@ static uint32_t sys_fs_stat(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, 
     {
         return (uint32_t)-1;
     }
-    return (uint32_t)fs_stat((int)a1, (char *)a2, (uint32_t *)a3, (uint8_t *)a4);
+    return (uint32_t)fs_stat((int)a1, (char *)(uintptr_t)a2, (uint32_t *)(uintptr_t)a3, (uint8_t *)(uintptr_t)a4);
 }
 
 static uint32_t sys_fs_inode_count(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)
@@ -289,18 +294,19 @@ static uint32_t sys_fs_get_parent(uint32_t a1, uint32_t a2, uint32_t a3, uint32_
     {
         return (uint32_t)-1;
     }
-    fs_get_parent((const char *)a1, (char *)a2);
+    fs_get_parent((const char *)(uintptr_t)a1, (char *)(uintptr_t)a2);
     return 0;
 }
 
 static uint32_t sys_fs_delete(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)
 {
     (void)a2; (void)a3; (void)a4; (void)a5;
+    terminal_update();
     if (!user_str_ok(a1))
     {
         return (uint32_t)-1;
     }
-    return (uint32_t)fs_delete((const char *)a1);
+    return (uint32_t)fs_delete((const char *)(uintptr_t)a1);
 }
 
 static uint32_t sys_fs_mkdir(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)
@@ -310,7 +316,7 @@ static uint32_t sys_fs_mkdir(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4,
     {
         return (uint32_t)-1;
     }
-    return (uint32_t)fs_mkdir((const char *)a1);
+    return (uint32_t)fs_mkdir((const char *)(uintptr_t)a1);
 }
 
 static uint32_t sys_fs_rmdir(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)
@@ -320,7 +326,7 @@ static uint32_t sys_fs_rmdir(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4,
     {
         return (uint32_t)-1;
     }
-    return (uint32_t)fs_rmdir((const char *)a1);
+    return (uint32_t)fs_rmdir((const char *)(uintptr_t)a1);
 }
 
 static uint32_t sys_fs_rrmdr(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)
@@ -330,7 +336,7 @@ static uint32_t sys_fs_rrmdr(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4,
     {
         return (uint32_t)-1;
     }
-    return (uint32_t)fs_rrmdr((const char *)a1);
+    return (uint32_t)fs_rrmdr((const char *)(uintptr_t)a1);
 }
 
 static uint32_t sys_fs_isdir(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)
@@ -340,7 +346,7 @@ static uint32_t sys_fs_isdir(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4,
     {
         return (uint32_t)-1;
     }
-    return (uint32_t)fs_isdir((const char *)a1);
+    return (uint32_t)fs_isdir((const char *)(uintptr_t)a1);
 }
 
 static uint32_t sys_read_line(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)
@@ -350,7 +356,7 @@ static uint32_t sys_read_line(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4
     {
         return (uint32_t)-1;
     }
-    char *buf = (char *)a1;
+    char *buf = (char *)(uintptr_t)a1;
     int maxlen = (int)a2;
     int len = 0;
     for (;;)
@@ -408,7 +414,7 @@ static uint32_t sys_get_time(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4,
     {
         return (uint32_t)-1;
     }
-    rtc_format_time((char *)a1);
+    rtc_format_time((char *)(uintptr_t)a1);
     return 0;
 }
 
@@ -425,7 +431,7 @@ static uint32_t sys_read_stdin(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a
     {
         return (uint32_t)-1;
     }
-    return (uint32_t)pipe_read_stdin((char *)a1, (int)a2);
+    return (uint32_t)pipe_read_stdin((char *)(uintptr_t)a1, (int)a2);
 }
 
 /* ------------------------------------------------------------------ */
@@ -439,7 +445,7 @@ static uint32_t sys_dns_resolve(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t 
     {
         return (uint32_t)-1;
     }
-    return (uint32_t)dns_resolve((const char *)a1, (uint32_t *)a2);
+    return (uint32_t)dns_resolve((const char *)(uintptr_t)a1, (uint32_t *)(uintptr_t)a2);
 }
 
 static uint32_t sys_icmp_ping(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)
@@ -449,11 +455,12 @@ static uint32_t sys_icmp_ping(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4
     {
         return (uint32_t)-1;
     }
-    return (uint32_t)icmp_ping(a1, (uint16_t)a2, (uint32_t *)a3);
+    return (uint32_t)icmp_ping(a1, (uint16_t)a2, (uint32_t *)(uintptr_t)a3);
 }
 
 static uint32_t sys_http_get(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)
 {
+    terminal_update();
     if (!user_str_ok(a1) || !user_str_ok(a3))
     {
         return (uint32_t)-1;
@@ -465,8 +472,60 @@ static uint32_t sys_http_get(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4,
     {
         return (uint32_t)-1;
     }
-    return (uint32_t)http_get((const char *)a1, (uint16_t)a2, (const char *)a3,
-                               (char *)a4, a5);
+    return (uint32_t)http_get((const char *)(uintptr_t)a1, (uint16_t)a2, (const char *)(uintptr_t)a3,
+                               (char *)(uintptr_t)a4, a5);
+}
+
+static uint32_t sys_tcp_connect(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)
+{
+    (void)a3; (void)a4; (void)a5;
+    return (uint32_t)tcp_connect(a1, (uint16_t)a2);
+}
+
+static uint32_t sys_tcp_send(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)
+{
+    (void)a4; (void)a5;
+    if (!user_range_ok(a2, a3))
+    {
+        return (uint32_t)-1;
+    }
+    return (uint32_t)tcp_send((int)a1, (const void *)(uintptr_t)a2, (uint16_t)a3);
+}
+
+static uint32_t sys_tcp_recv(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)
+{
+    (void)a4; (void)a5;
+    if (!user_range_ok(a2, a3))
+    {
+        return 0; /* tcp_recv()'s own "nothing available" value - also the safe default for a bad pointer, rather than -1 which would be misread as a huge uint16_t */
+    }
+    return (uint32_t)tcp_recv((int)a1, (void *)(uintptr_t)a2, (uint16_t)a3);
+}
+
+static uint32_t sys_tcp_close(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)
+{
+    (void)a2; (void)a3; (void)a4; (void)a5;
+    tcp_close((int)a1);
+    return 0;
+}
+
+static uint32_t sys_tcp_state(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)
+{
+    (void)a2; (void)a3; (void)a4; (void)a5;
+    return (uint32_t)tcp_state((int)a1); /* app_tcp_state_t in sys/syscall.h mirrors tcp_state_t's values exactly - see that typedef's own comment */
+}
+
+static uint32_t sys_ssh_probe(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)
+{
+    (void)a4; (void)a5;
+    /* app_ssh_probe_result_t in sys/syscall.h mirrors struct
+       ssh_probe_result field-for-field, so sizeof() matches here -
+       see that typedef's own comment. */
+    if (!user_range_ok(a3, sizeof(struct ssh_probe_result)))
+    {
+        return (uint32_t)-1;
+    }
+    return (uint32_t)ssh_handshake_probe(a1, (uint16_t)a2, (struct ssh_probe_result *)(uintptr_t)a3);
 }
 
 static const syscall_fn_t syscall_table[SYS_COUNT] = {
@@ -496,6 +555,12 @@ static const syscall_fn_t syscall_table[SYS_COUNT] = {
     [SYS_DNS_RESOLVE]    = sys_dns_resolve,
     [SYS_ICMP_PING]      = sys_icmp_ping,
     [SYS_HTTP_GET]       = sys_http_get,
+    [SYS_TCP_CONNECT]    = sys_tcp_connect,
+    [SYS_TCP_SEND]       = sys_tcp_send,
+    [SYS_TCP_RECV]       = sys_tcp_recv,
+    [SYS_TCP_CLOSE]      = sys_tcp_close,
+    [SYS_TCP_STATE]      = sys_tcp_state,
+    [SYS_SSH_PROBE]      = sys_ssh_probe,
 };
 
 uint32_t syscall_dispatch(uint32_t num, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)
@@ -504,7 +569,10 @@ uint32_t syscall_dispatch(uint32_t num, uint32_t a1, uint32_t a2, uint32_t a3, u
     {
         return (uint32_t)-1;
     }
-    return syscall_table[num](a1, a2, a3, a4, a5);
+    dbg_line("SYS enter num=", num);
+    uint32_t rv = syscall_table[num](a1, a2, a3, a4, a5);
+    dbg_line("SYS leave rv=", rv);
+    return rv;
 }
 
 void syscall_init(void)
@@ -529,5 +597,5 @@ void syscall_init(void)
        point - it's the difference between this gate and every other one
        idt_init() installs (all 0x8E, DPL=0), and it's what lets a CPL3
        `int $0x80` through without a general-protection fault. */
-    idt_set_gate(0x80, (uint32_t)syscall_isr, GDT_KERNEL_CODE_SEL, 0xEF);
+    idt_set_gate(0x80, (uintptr_t)syscall_isr, GDT_KERNEL_CODE_SEL, 0xEF);
 }

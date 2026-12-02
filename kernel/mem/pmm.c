@@ -45,7 +45,7 @@ uint32_t pmm_alloc_frame(void)
                relies on this whole pool being identity-mapped by
                paging.c - see PAGING_IDENTITY_LOW_BYTES there, which
                covers the entire pool for exactly this reason. */
-            uint8_t *frame_bytes = (uint8_t *)physical_address;
+            uint8_t *frame_bytes = (uint8_t *)(uintptr_t)physical_address;
             for (uint32_t b = 0; b < PMM_FRAME_SIZE; b++)
             {
                 frame_bytes[b] = 0;

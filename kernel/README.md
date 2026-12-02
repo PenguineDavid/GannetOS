@@ -16,50 +16,81 @@ for their fields.
 ```
 kernel/
 ├── kernel.c, bsp.h        top-level: boot entry, WM layout tree
-├── arch/x86/              CPU-level setup: GDT, IDT, paging
+├── arch/<arch>/           CPU setup, one folder per target (x86, x86_64, aarch64): GDT, IDT,
+│                          paging, exceptions (aarch64: MMU, exceptions, USB). The boot
+│                          sector, linker script and interrupt stubs live in
+│                          boot/arch/<arch>/ and shell/arch/<arch>/
 ├── mem/                   physical memory allocation
+├── lib/                   freestanding string routines (include/string.h)
 ├── proc/                  tasks, syscalls, the app loader, pipes
 ├── drivers/               PCI, PIC, PIT, RTC, keyboard, mouse, RTL8139, networking
+├── crypto/                SHA-256, HMAC/HKDF, RSA, X25519, ChaCha20-Poly1305, RNG
 └── ui/                    framebuffer, terminal, window manager
 ```
 
-## Boot & CPU setup - `kernel/arch/x86/`
+The filesystem (`filesys/`) lives outside `kernel/`; it is indexed at the bottom
+of this page. `aarch64` is not built from the shared template and links only part
+of this tree; see `kernel/arch/aarch64/README.md` for what it shares.
 
-**`gdt.h`** - Global Descriptor Table and the TSS. Defines the kernel/user
-code/data selectors and installs a real GDT (replacing boot.asm's minimal
-one) with the ring0/ring3 split and a TSS for privilege-level transitions.
+## CPU setup - `kernel/arch/<arch>/`
+
+Each architecture (`x86`, `x86_64`) has its own folder with the same shape,
+described in `kernel/arch/README.md`. Shared code reaches an architecture only
+through the headers in `kernel/arch/<arch>/include/arch/` (included as
+`"arch/gdt.h"` and so on) and `include/asm/`, which the Makefile puts on the
+include path for that architecture's build. Addresses in these interfaces are
+`uintptr_t`, so the signatures below are identical for both.
+
+**`arch/gdt.h`** - Global Descriptor Table and the TSS. Defines the kernel/user
+code/data selectors and installs a real GDT (replacing the boot sector's
+minimal one) with the ring0/ring3 split and a TSS for privilege-level
+transitions.
 - `void gdt_init(void);`
-- `void tss_set_kernel_stack(uint32_t esp0);` - sets `TSS.esp0`, i.e. which
-  kernel stack a ring3→ring0 transition (interrupt, syscall) lands on for
-  whichever task is about to run.
-- `void df_handler_init(uint32_t kernel_cr3);`
+- `void tss_set_kernel_stack(uintptr_t esp0);` - sets the TSS's ring0 stack
+  pointer, i.e. which kernel stack a ring3 to ring0 transition (interrupt,
+  syscall) lands on for whichever task is about to run.
+- `void df_handler_init(uintptr_t kernel_cr3);` - installs the double-fault
+  handler on its own stack (a hardware task gate on x86, an IST stack on
+  x86_64).
 
-**`idt.h`** - Interrupt Descriptor Table. `struct idt_entry` / `struct
-idt_ptr` are the raw x86 gate/LIDT layouts.
-- `void idt_set_gate(uint8_t num, uint32_t base, uint16_t selector, uint8_t flags);`
+**`arch/idt.h`** - Interrupt Descriptor Table. `struct idt_entry` / `struct
+idt_ptr` are the raw gate/LIDT layouts for that architecture.
+- `void idt_set_gate(uint8_t num, uintptr_t base, uint16_t selector, uint8_t flags);`
 - `void idt_init();`
 
-**`paging.h`** - Virtual memory, built up in three phases documented at the
+**`arch/paging.h`** - Virtual memory, built up in three phases documented at the
 top of the file: (1) identity-mapped paging with no isolation, (2) one page
 directory per task but shared page tables, (3) genuinely private physical
 frames per task. This is also where the per-task private-memory machinery
-used by `try_exec`/`task_create_ring3_child` (see `proc/task.h`) lives.
+used by `try_exec`/`task_create_ring3_child` (see `proc/task.h`) lives. A
+"directory" is the physical address of the top-level table: the page directory
+on x86, the PML4 on x86_64.
 - `void paging_init(void);`
 - `int paging_enabled(void);`
-- `uint32_t paging_kernel_directory_phys(void);`
-- `uint32_t paging_clone_kernel_directory(void);` / `void paging_free_directory(uint32_t dir_phys);`
-- `void paging_switch_directory(uint32_t phys_addr);`
-- `uint32_t paging_map_private_page(uint32_t dir_phys, uint32_t vaddr);` - maps one private, per-directory 4KB page; reuses an already-owned table for a second page in the same 4MB slot rather than clobbering it.
-- `void paging_free_private_pages(uint32_t dir_phys);` - frees everything a directory privately owns (not what it merely shares in - see `paging_share_pde`).
-- `void paging_share_pde(uint32_t dst_dir_phys, uint32_t src_dir_phys, uint32_t vaddr);` - lets a spawned child task share its parent's code/data mapping.
-- `void paging_unmap_page(uint32_t vaddr);`
-- `void paging_mark_kernel_region_user(uint32_t vaddr, uint32_t length);` - marks an already-mapped kernel region ring3-accessible (used once at boot for the app exec buffer/stack/syscall trampolines).
+- `uintptr_t paging_kernel_directory_phys(void);`
+- `uintptr_t paging_clone_kernel_directory(void);` / `void paging_free_directory(uintptr_t dir_phys);`
+- `void paging_switch_directory(uintptr_t phys_addr);`
+- `uintptr_t paging_map_private_page(uintptr_t dir_phys, uintptr_t vaddr);` - maps one private, per-directory 4KB page; reuses an already-owned table for a second page in the same slot rather than clobbering it.
+- `void paging_free_private_pages(uintptr_t dir_phys);` - frees everything a directory privately owns (not what it merely shares in - see `paging_share_pde`).
+- `void paging_share_pde(uintptr_t dst_dir_phys, uintptr_t src_dir_phys, uintptr_t vaddr);` - lets a spawned child task share its parent's code/data mapping.
+- `void paging_unmap_page(uintptr_t vaddr);`
+- `void paging_get_directory_entries(uintptr_t dir_phys, uintptr_t vaddr, uint32_t *pde_out, uint32_t *pte_out);` - returns the raw PDE and PTE for a virtual address; a missing level reads as zero.
+- `void paging_mark_kernel_region_user(uintptr_t vaddr, uintptr_t length);` - marks an already-mapped kernel region ring3-accessible (used once at boot for the app exec buffer/stack/syscall trampolines).
 
-**`include/asm/io.h`** - `inb`/`outb`/`inw`/`outw`/`inl`/`outl` port I/O
-primitives, `static inline` wrappers around the `in`/`out` instructions.
-Included as `<asm/io.h>` (see the Makefile's `-I kernel/arch/x86/include`) -
-this is deliberately the one Linux-style include path in the codebase,
-mirroring `arch/<arch>/include/asm/` in a real kernel tree.
+**`arch/context.h`** - `ARCH_SWITCH_SAVED_REGS`: how many callee-saved
+registers `task_switch_asm` pushes, so `task.c` can fabricate a new task's
+first-run stack frame without knowing the architecture.
+
+**`arch/cpuid.h`** - `int arch_cpu_has_cpuid(void);` (used by `crypto/rng.c`
+before probing for RDRAND).
+
+**`asm/io.h`** - `inb`/`outb`/`inw`/`outw`/`inl`/`outl` port I/O
+primitives, `static inline` wrappers around the `in`/`out` instructions, and
+**`asm/dbg.h`** - `dbg_str`/`dbg_line` tracing over QEMU's debug console
+port. Included as `<asm/io.h>` (see the Makefile's
+`-I kernel/arch/<arch>/include`) - this is deliberately the one Linux-style
+include path in the codebase, mirroring `arch/<arch>/include/asm/` in a real
+kernel tree.
 
 ## Memory - `kernel/mem/`
 
@@ -77,13 +108,14 @@ instead of all the same page tables.
 **`task.h`** - The task table and every way a task gets created. Read this
 one before touching scheduling or process lifetime.
 - `void task_init(void);`
-- `int task_create(task_entry_t entry, void *arg, const char *name);` - plain ring0 task.
-- `int task_create_ring3(uint32_t entry, uint32_t user_stack_top, const char *name, uint32_t *out_private_frame);` - raw ring3 task, no argument-passing convention.
-- `int task_create_app_ring3(uint32_t dir_phys, uint32_t app_main_addr, int argc, char **argv, void *api, uint32_t user_stack_top, const char *name);` - runs a real app (`app_main(argc, argv, api)`), used by `loader.c`'s `try_exec`.
-- `int task_create_ring3_child(uint32_t entry, void *arg, const char *name);` - what `SYS_SPAWN_TASK` is built on: a real ring3 sibling task sharing its parent's code/data.
+- `pid_t task_create(task_entry_t entry, void *arg, const char *name);` - plain ring0 task.
+- `pid_t task_create_ring3(uintptr_t entry, uintptr_t user_stack_top, const char *name, uintptr_t *out_private_frame);` - raw ring3 task, no argument-passing convention.
+- `pid_t task_create_app_ring3(uintptr_t dir_phys, uintptr_t app_main_addr, int argc, char **argv, void *api, uintptr_t user_stack_top, const char *name);` - runs a real app (`app_main(argc, argv, api)`), used by `loader.c`'s `try_exec`.
+- `pid_t task_create_ring3_child(uintptr_t entry, void *arg, const char *name);` - what `SYS_SPAWN_TASK` is built on: a real ring3 sibling task sharing its parent's code/data.
 - `void task_yield(void);` / `void task_exit(void);` / `void task_tick(void);`
-- `int task_current_id(void);` / `uint32_t task_current_cr3(void);`
-- `int task_is_zombie(int id);` / `void task_reap(int id);` - reclaims a zombie's slot; also cascades into and reaps any children it spawned first (see the header's own comment on why that ordering matters).
+- `void task_request_cancel(void);` / `void task_clear_cancel(void);` - ask for the foreground app to be cancelled (Ctrl+C); honored when a ring3 task next yields or takes a timer tick.
+- `pid_t task_current_id(void);` / `uintptr_t task_current_cr3(void);`
+- `int task_is_zombie(pid_t id);` / `void task_reap(pid_t id);` - reclaims a zombie's slot; also cascades into and reaps any children it spawned first (see the header's own comment on why that ordering matters).
 
 **`loader.h`** - Finds and runs a named command (or, for the window
 manager, the one WM binary). `APP_LOAD_ADDR` here must match the
@@ -120,6 +152,27 @@ before use - see `syscall.c`'s `user_range_ok`/`user_str_ok`.
 - `void syscall_init(void);`
 - `uint32_t syscall_dispatch(uint32_t num, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5);`
 
+## Crypto - `kernel/crypto/`
+
+Freestanding primitives with no allocator, used by the SSH work and kept
+ready for TLS. All but `rng.h` have a host test in `hosttest/`.
+
+**`sha256.h`** / **`sha384.h`** - streaming (`*_init`, `*_update`, `*_final`) and one-shot (`sha256()`, `sha384()`) hashes (FIPS 180-4).
+
+**`hmac_sha256.h`** - `hmac_sha256()`, plus `hkdf_extract()` and `hkdf_expand()` (RFC 5869).
+
+**`chacha20.h`** - `chacha20_block()` and `chacha20_crypt()` (RFC 8439 stream cipher).
+
+**`poly1305.h`** - streaming (`poly1305_init`/`update`/`final`) and one-shot (`poly1305_mac()`) one-time authenticator.
+
+**`chacha20poly1305.h`** - `chacha20poly1305_encrypt()` / `chacha20poly1305_decrypt()`, the RFC 8439 AEAD; decrypt returns 1 and writes the plaintext only if the tag verifies, otherwise 0 with the output buffer untouched.
+
+**`x25519.h`** - `x25519()`, Curve25519 scalar multiplication (RFC 7748). Rejecting low-order points is left to the handshake that uses it.
+
+**`rsa.h`** - bounded big-endian RSA public-key operations plus RSASSA-PSS/SHA-256 and SHA-384 (hash-length salts) and RSASSA-PKCS1-v1_5/SHA-256 and SHA-384 verification.
+
+**`rng.h`** - `int rng_fill_secure(uint8_t *out, size_t len);` uses x86 RDRAND when the CPU advertises it. It fails closed and clears the output if the instruction is unavailable or repeatedly fails; callers must not substitute timing values or fixed bytes for cryptographic entropy.
+
 ## Drivers - `kernel/drivers/`
 
 **`pci/pci.h`** - Legacy two-port PCI configuration space access
@@ -138,6 +191,7 @@ source once initialized.
 **`rtc/rtc.h`** - Reads the CMOS real-time clock directly (no interrupt
 involved - the chip keeps wall-clock time on its own).
 - `void rtc_format_time(char *buf);` - writes `"HH:MM:SS\0"` (9 bytes) into `buf`.
+- `int rtc_get_datetime(struct rtc_datetime *datetime);` - reads and validates a stable calendar date and time using CMOS's century register; fails rather than guessing a century when that register is unavailable.
 
 **`keyboard/keyboard.h`** - PS/2 keyboard: scancode translation, the
 shell's normal buffered input, and a raw unbuffered mode for apps that
@@ -209,6 +263,8 @@ is built on). Always sends `Connection: close` and reads to peer-close
 rather than trusting `Content-Length`.
 - `int http_get(const char *host, uint16_t port, const char *path, char *body_buf, uint32_t body_buf_len);` - returns the HTTP status code, or a negative value for a failure before any status line arrived (see the header for exactly which negative value means what).
 
+**`application_layer/ssh.h`** - SSH transport groundwork only (RFC 4253): `ssh_scan_ident_line()` (version exchange), `ssh_pack_plain()` (unencrypted binary packet framing), `ssh_encode_string()` / `ssh_encode_mpint_unsigned()` (RFC 4251 encodings), `ssh_build_kexinit()` / `ssh_parse_kexinit()`, and `int ssh_handshake_probe(uint32_t remote_ip, uint16_t port, struct ssh_probe_result *out);`, which connects, trades identification strings and KEXINIT, and stops. There is no key exchange, encryption, authentication or channel layer yet.
+
 ## UI - `kernel/ui/`
 
 **`fb.h`** - Linear framebuffer: `fb_info_t` describes the mode (from the
@@ -252,5 +308,19 @@ the actual boot sequence.
 
 ---
 
-`filesys/` (`fs.h`, `ata.h`) isn't part of this index yet - see those
-headers directly for now.
+## Filesystem - `filesys/`
+
+**`fs.h`** - A small flat-inode filesystem: a superblock at `FS_SUPER_SECTOR`, then an inode table (`FS_MAX_INODES` entries, each holding a full absolute path), then data blocks allocated from a bitmap rebuilt at `fs_init()`. Paths are absolute; directories are inodes of type `FS_TYPE_DIR`.
+- `int fs_init(void);`
+- `int fs_open(const char *path, int create);` / `void fs_close(int fd);`
+- `ssize_t fs_read(int fd, void *buf, uint32_t len);` / `ssize_t fs_write(int fd, const void *buf, uint32_t len);`
+- `int fs_find(const char *path);` / `int fs_delete(const char *path);`
+- `int fs_mkdir(const char *path);` / `int fs_rmdir(const char *path);` / `int fs_rrmdr(const char *path);` (recursive remove) / `int fs_isdir(const char *path);`
+- `int fs_stat(int idx, char *name_out, uint32_t *size_out, uint8_t *type_out);` / `int fs_inode_count(void);` - walk the inode table
+- `void fs_get_parent(const char *path, char *parent_out);`
+
+**`ata.h`** - `int ata_read_sector(uint32_t lba, uint8_t *buf);` / `int ata_write_sector(uint32_t lba, const uint8_t *buf);`, the only block device the filesystem talks to. On aarch64 the same header is implemented by a RAM disk (`kernel/arch/aarch64/ramdisk.c`).
+
+## Library - `include/string.h`
+
+`memcpy`, `memset`, `memmove`, `memcmp`, `strlen`, `strnlen`, `strcpy`, `strncpy`, `strcmp` and `strncmp`, implemented in `kernel/lib/string.c` for the freestanding kernel.

@@ -11,6 +11,8 @@
 #include "kernel/drivers/rtc/rtc.h"
 #include "kernel/ui/terminal.h"
 #include "kernel/ui/fb.h"
+#include "kernel/drivers/net/internet_layer/ipv4.h"
+#include "arch/info.h"
 #include <stdint.h>
 
 #define CMD_BUF_SIZE 256
@@ -25,7 +27,27 @@
 #define ENV_MAX_VARS 32
 #define ENV_NAME_MAX 32
 #define ENV_VAL_MAX 128
-#define OS_VERSION "GannetOS 0.1.0"
+/* One-line summary kept in $VER, e.g. "GannetOS 0.2.0 x86_64 AV 0.0.1": the
+   general version, the architecture and its version, all from arch/info.h.
+   The `ver` command prints the longer form. */
+#define OS_VERSION "GannetOS " ARCH_GV " " ARCH_NAME " AV " ARCH_VERSION
+
+/* Prints text to the terminal, or into the pipe while the shell is capturing
+   a pipeline stage. */
+static void ver_print(const char *s, uint32_t attr)
+{
+    if (pipe_active())
+    {
+        while (*s)
+        {
+            pipe_putchar(*s++);
+        }
+    }
+    else
+    {
+        terminal_puts(s, attr);
+    }
+}
 
 typedef struct
 {
@@ -377,7 +399,7 @@ static void resolve_path(const char *input, char *abs_out)
 /* ------------------------------------------------------------------ */
 static int cmd_takes_path(const char *cmd)
 {
-    static const char *path_cmds[] = {"ls", "cat", "rm", "mkdir", "rmdir", "write", 0};
+    static const char *path_cmds[] = {"ls", "read", "rm", "mkdir", "rmdir", "write", 0};
     for (int i = 0; path_cmds[i]; i++)
     {
         if (streq(cmd, path_cmds[i]))
@@ -511,7 +533,7 @@ static void wm_command(int argc, char **argv)
 
     if (argc < 2)
     {
-        wm_puts("usage: wm list | wm start [NAME] | wm stop | wm default NAME\n", TERMINAL_WHITE);
+        wm_puts("usage: wm list | wm start [NAME] | wm default NAME\n", TERMINAL_WHITE);
         return;
     }
     const char *sub = argv[1];
@@ -699,6 +721,26 @@ static int run_segment(char *seg, const char *stdin_data)
         argv_store[argc++] = cwd;
     }
 
+    /* fetch <url> [output]: argv[1] is a URL, so cmd_takes_path() must not
+       touch it - only the OUTPUT is a path. Resolve it against the current
+       directory like every other path argument. With no output at all, hand
+       fetch the current directory (the same way `ls` gets its default), so
+       the download lands where the user is. Without this, fetch saved a bare
+       name like "page.txt", with no directory, that read/ls/rm could never
+       find again (they all look under the resolved, absolute path). */
+    if (streq(cmd, "fetch"))
+    {
+        if (argc == 2 && argc < MAX_ARGS)
+        {
+            argv_store[argc++] = cwd;
+        }
+        else if (argc > 2)
+        {
+            resolve_path(argv_store[2], resolved_arg2);
+            argv_store[2] = resolved_arg2;
+        }
+    }
+
     if (argc > 1 && cmd_takes_path(cmd))
     {
         if (streq(cmd, "rmdir") && streq(argv_store[1], "-r") && argc > 2)
@@ -727,22 +769,53 @@ static int run_segment(char *seg, const char *stdin_data)
 
     if (streq(cmd, "ver"))
     {
-        const char *v = env_get("VER");
-        if (!v)
+        ver_print("GV: GannetOS " ARCH_GV "\n", TERMINAL_LIGHT_CYAN);
+        ver_print("AV: " ARCH_TITLE " " ARCH_VERSION "\n", TERMINAL_LIGHT_CYAN);
+        ver_print("\n"
+                  "GV (General Version) is the feature set this architecture\n"
+                  "has. It can differ between architectures but if two\n"
+                  "architectures share a same GV they share the same features\n"
+                  "AV (Architecture Version) is the semantic version of this\n"
+                  "architecture's implementation. It starts at 0.0.1, and its\n"
+                  "first two digits go up when the architecture adopts a newer\n"
+                  "GV. The last digit is the patch digit and can change on its\n"
+                  "own, following major.minor.patch.\n",
+                  TERMINAL_LIGHT_GREY);
+        return -2;
+    }
+
+    if (streq(cmd, "ip"))
+    {
+        uint32_t addr = ipv4_get_address();
+        char octet[4];
+        char line[16]; /* "255.255.255.255" is 15 chars + NUL */
+        int pos = 0;
+        for (int shift = 24; shift >= 0; shift -= 8)
         {
-            v = OS_VERSION;
+            itoa_s((int)((addr >> shift) & 0xFF), octet);
+            for (int i = 0; octet[i]; i++)
+            {
+                line[pos++] = octet[i];
+            }
+            if (shift != 0)
+            {
+                line[pos++] = '.';
+            }
         }
+        line[pos] = '\0';
+
         if (pipe_active())
         {
-            while (*v)
+            const char *p = line;
+            while (*p)
             {
-                pipe_putchar(*v++);
+                pipe_putchar(*p++);
             }
             pipe_putchar('\n');
         }
         else
         {
-            terminal_puts(v, TERMINAL_LIGHT_CYAN);
+            terminal_puts(line, TERMINAL_LIGHT_CYAN);
             terminal_putchar('\n', TERMINAL_WHITE);
         }
         return -2;
@@ -899,6 +972,7 @@ static int run_segment(char *seg, const char *stdin_data)
         terminal_puts("  pwd                    print the current working directory\n", TERMINAL_WHITE);
         terminal_puts("  cd DIR                 change the current working directory\n", TERMINAL_WHITE);
         terminal_puts("  ver                    print the GannetOS version\n", TERMINAL_WHITE);
+        terminal_puts("  ip                     print this machine's IPv4 address\n", TERMINAL_WHITE);
         terminal_puts("  setenv NAME [VALUE]    set NAME=VALUE, or unset NAME if VALUE is omitted\n", TERMINAL_WHITE);
         terminal_puts("  getenv NAME            print the value of ONE variable (empty if unset)\n", TERMINAL_WHITE);
         terminal_puts("  printenv               print EVERY set variable, one NAME=VALUE per line\n", TERMINAL_WHITE);
@@ -913,13 +987,12 @@ static int run_segment(char *seg, const char *stdin_data)
         terminal_puts("                         default one, see 'wm default', if NAME is omitted)\n", TERMINAL_WHITE);
         terminal_puts("  wm default NAME        set which WM 'wm start' runs with no name given\n", TERMINAL_WHITE);
         terminal_puts("                         (boot always starts in text mode regardless)\n", TERMINAL_WHITE);
-        terminal_puts("  wm stop                (info only - press F12 to actually stop a running WM)\n", TERMINAL_WHITE);
         terminal_puts("  help                   this text\n", TERMINAL_WHITE);
         terminal_putchar('\n', TERMINAL_WHITE);
         terminal_puts("Everything else you type is looked for as a program: first in the\n", TERMINAL_WHITE);
         terminal_puts("current directory, then in PATH (default /bin:/usr/bin). Run 'ls /bin'\n", TERMINAL_WHITE);
-        terminal_puts("to see what's actually installed -- things like echo, ls, cat, write,\n", TERMINAL_WHITE);
-        terminal_puts("rm, mkdir, rmdir, and forth all live there as ordinary programs, not\n", TERMINAL_WHITE);
+        terminal_puts("to see what's actually installed -- things like echo, ls, read, write,\n", TERMINAL_WHITE);
+        terminal_puts("rm, mkdir, rmdir, all live there as ordinary programs, not\n", TERMINAL_WHITE);
         terminal_puts("builtins, and each has its own usage message if you run it wrong.\n", TERMINAL_WHITE);
         terminal_putchar('\n', TERMINAL_WHITE);
         return -2;

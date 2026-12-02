@@ -5,7 +5,7 @@
 
 /* tiled - reference userland window manager for GannetOS.
  *
- * Demonstrates the wm_api_t syscall surface (see kernel/wm_api.h): opens
+ * Demonstrates the wm_api_t syscall surface (see kernel/ui/wm_api.h): opens
  * a couple of windows via the kernel's BSP compositor, draws into them
  * itself every loop iteration (there's no per-window task yet - see the
  * CURRENT LIMITATION note in wm_api.h), and quits cleanly when the

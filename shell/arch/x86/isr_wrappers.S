@@ -1,7 +1,7 @@
 # Copyright (C) 2026 David S
 # SPDX-License-Identifier: GPL-3.0-only
 
-# shell/isr_wrappers.s
+# shell/arch/x86/isr_wrappers.S
 
 .section .text
 .code32
@@ -70,11 +70,13 @@ page_fault_isr:
     pushal
     movl 32(%esp), %eax    # CPU-pushed error code, sits right above our 8 pushed GPRs (8*4=32 bytes)
     movl 36(%esp), %edx    # CPU-pushed EIP, sits right above the error code - the actual faulting instruction
+    movl %esp, %ebx        # saved GPR frame; also followed by the CPU privilege-change frame
+    push %ebx              # saved registers and user ESP (arg 4)
     push %edx               # faulting EIP (arg 3)
     push %ecx               # fault address (arg 2)
     push %eax               # error code   (arg 1)
     call page_fault_handler
-    add $12, %esp
+    add $16, %esp
     popal
     add $4, %esp             # discard the CPU's error code before iret
     iretl
@@ -335,7 +337,7 @@ ring3_entry_arg_trampoline:
 # does call it directly and never returns, but this stays consistent
 # and defensive the same way user_app_crt0 is, rather than silently
 # running off the end into whatever follows in memory). */
-.section .usertramp
+.section .usertramp, "ax"
 .global user_task_arg_crt0
 .type user_task_arg_crt0, @function
 user_task_arg_crt0:
@@ -395,10 +397,10 @@ user_app_crt0:
     call *%eax
     addl $12, %esp
     # eax now holds app_main's return value. SYS_EXIT_TASK doesn't take
-    # an exit-code argument yet (see syscall.c's TODO on that) - the
-    # value is dropped here, not silently wrong, but a real exit-code
-    # path is follow-up work same as the rest of the unported api
-    # surface in kernel/user_trampolines.c.
+    # an exit-code argument yet (tracked in TODO.md) - the value is
+    # dropped here, not silently wrong, but a real exit-code path is
+    # follow-up work same as the rest of the unported api surface in
+    # kernel/proc/user_trampolines.c.
     movl $6, %eax               # SYS_EXIT_TASK
     int $0x80
 .Luser_app_crt0_hang:

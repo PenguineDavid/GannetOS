@@ -5,7 +5,7 @@
 
 #include "kernel/drivers/mouse/mouse.h"
 #include "asm/io.h"
-#include "kernel/arch/x86/idt.h"
+#include "arch/idt.h"
 #include <stdint.h>
 
 #define MOUSE_PORT_CMD 0x64
@@ -112,7 +112,7 @@ void mouse_init(void)
 
     packet_index = 0;
 
-    idt_set_gate(IRQ12, (uint32_t)mouse_isr, 0x08, 0x8E);
+    idt_set_gate(IRQ12, (uintptr_t)mouse_isr, 0x08, 0x8E);
 }
 
 void mouse_handler(void)

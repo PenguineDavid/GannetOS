@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 
-#include "kernel/arch/x86/paging.h"
+#include "arch/paging.h"
 #include "kernel/ui/fb.h"
 #include "kernel/ui/terminal.h"
-#include "kernel/arch/x86/idt.h"
+#include "arch/idt.h"
 #include "kernel/mem/pmm.h"
 #include "kernel/proc/task.h"
 #include <stdint.h>
@@ -50,7 +50,7 @@ static pte_t page_tables[MAX_STATIC_PAGE_TABLES][PAGE_ENTRIES] __attribute__((al
 static int next_free_table = 0;
 static int g_paging_enabled = 0;
 
-extern void page_fault_isr(void); /* shell/isr_wrappers.s */
+extern void page_fault_isr(void); /* shell/arch/x86/isr_wrappers.S */
 
 static pte_t *alloc_page_table(void)
 {
@@ -109,7 +109,7 @@ static void identity_map_range(uint32_t phys_start, uint32_t length, uint32_t fl
    This affects the SHARED identity-map tables every task's directory
    clones (see paging_clone_kernel_directory), so it only needs to run
    ONCE, at boot - not per task. */
-void paging_mark_kernel_region_user(uint32_t vaddr, uint32_t length)
+void paging_mark_kernel_region_user(uintptr_t vaddr, uintptr_t length)
 {
     uint32_t start = vaddr & ~(PAGE_SIZE - 1);
     uint32_t end = (vaddr + length + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
@@ -134,6 +134,31 @@ void paging_mark_kernel_region_user(uint32_t vaddr, uint32_t length)
     }
 }
 
+void paging_get_directory_entries(uintptr_t dir_phys, uintptr_t vaddr,
+                                  uint32_t *pde_out, uint32_t *pte_out)
+{
+    uint32_t pde = 0;
+    uint32_t pte = 0;
+    if (dir_phys)
+    {
+        pde_t *dir = (pde_t *)dir_phys;
+        pde = dir[vaddr >> 22];
+        if (pde & PAGE_PRESENT)
+        {
+            pte_t *table = (pte_t *)(pde & ~0xFFFu);
+            pte = table[(vaddr >> 12) & 0x3FF];
+        }
+    }
+    if (pde_out)
+    {
+        *pde_out = pde;
+    }
+    if (pte_out)
+    {
+        *pte_out = pte;
+    }
+}
+
 /* Clears PAGE_PRESENT on a single already-mapped page and flushes that
    one translation out of the TLB (invlpg) so the change takes effect
    immediately rather than whenever the next full CR3 reload happens to
@@ -147,7 +172,7 @@ void paging_mark_kernel_region_user(uint32_t vaddr, uint32_t length)
    Like paging_mark_kernel_region_user, this operates on the SHARED
    identity-map tables every task's directory clones, so it only needs
    to run once, at boot. Does nothing if the page isn't mapped. */
-void paging_unmap_page(uint32_t vaddr)
+void paging_unmap_page(uintptr_t vaddr)
 {
     uint32_t addr = vaddr & ~(PAGE_SIZE - 1);
     uint32_t pd_index = addr >> 22;
@@ -174,7 +199,14 @@ static void print_hex32(uint32_t v)
     }
 }
 
-/* Called from page_fault_isr (shell/isr_wrappers.s) with the CPU's error
+static void print_hex8(uint8_t value)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    terminal_putchar(hex[value >> 4], TERMINAL_WHITE);
+    terminal_putchar(hex[value & 0x0f], TERMINAL_WHITE);
+}
+
+/* Called from page_fault_isr (shell/arch/x86/isr_wrappers.S) with the CPU's error
    code, the faulting address (read from CR2 in the asm stub, since CR2
    only holds the address of the MOST RECENT fault - it must be read
    before anything else that could itself fault, including pushing
@@ -231,12 +263,18 @@ void df_fault_handler(void)
     }
 }
 
-void page_fault_handler(uint32_t error_code, uint32_t fault_addr, uint32_t fault_eip)
+void page_fault_handler(uint32_t error_code, uint32_t fault_addr,
+                        uint32_t fault_eip, const uint32_t *saved_frame)
 {
     int from_ring3 = (error_code & 0x4) != 0;
 
     if (from_ring3)
     {
+        uint32_t pde, pte, eip_pde, eip_pte;
+        paging_get_directory_entries(task_current_cr3(), fault_addr,
+                                     &pde, &pte);
+        paging_get_directory_entries(task_current_cr3(), fault_eip,
+                                     &eip_pde, &eip_pte);
         /* A ring3 task touching memory it has no business touching -
            this is the isolation boundary actually being enforced, not a
            kernel bug. Print a short diagnostic (useful while porting
@@ -251,6 +289,43 @@ void page_fault_handler(uint32_t error_code, uint32_t fault_addr, uint32_t fault
         terminal_puts(error_code & 0x2 ? " (write)" : " (read)", TERMINAL_LIGHT_RED);
         terminal_puts(", faulting instruction at ", TERMINAL_LIGHT_RED);
         print_hex32(fault_eip);
+        terminal_puts(" (", TERMINAL_LIGHT_RED);
+        terminal_puts(error_code & 0x1 ? "protection" : "not-present",
+                      TERMINAL_LIGHT_RED);
+        terminal_puts(error_code & 0x10 ? ", instruction-fetch" : ", data",
+                      TERMINAL_LIGHT_RED);
+        terminal_puts(")\nPDE=", TERMINAL_WHITE);
+        print_hex32(pde);
+        terminal_puts(" PTE=", TERMINAL_WHITE);
+        print_hex32(pte);
+        terminal_puts(" EIP_PDE=", TERMINAL_WHITE);
+        print_hex32(eip_pde);
+        terminal_puts(" EIP_PTE=", TERMINAL_WHITE);
+        print_hex32(eip_pte);
+        if (saved_frame)
+        {
+            terminal_puts(" USER_ESP=", TERMINAL_WHITE);
+            print_hex32(saved_frame[12]);
+            terminal_puts(" EAX=", TERMINAL_WHITE);
+            print_hex32(saved_frame[7]);
+            terminal_puts(" EBX=", TERMINAL_WHITE);
+            print_hex32(saved_frame[4]);
+            terminal_puts(" ECX=", TERMINAL_WHITE);
+            print_hex32(saved_frame[6]);
+            terminal_puts(" EDX=", TERMINAL_WHITE);
+            print_hex32(saved_frame[5]);
+            terminal_puts(" ESI=", TERMINAL_WHITE);
+            print_hex32(saved_frame[1]);
+            terminal_puts(" EDI=", TERMINAL_WHITE);
+            print_hex32(saved_frame[0]);
+            terminal_puts("\nEIP bytes:", TERMINAL_WHITE);
+            for (int offset = -8; offset <= 8; offset++)
+            {
+                uint32_t address = fault_eip + (uint32_t)offset;
+                terminal_putchar(' ', TERMINAL_WHITE);
+                print_hex8(*(const uint8_t *)address);
+            }
+        }
         terminal_puts(" ***\n", TERMINAL_LIGHT_RED);
 
         task_exit(); /* never returns */
@@ -344,12 +419,12 @@ static pde_t task_directories[MAX_TASK_DIRECTORIES][PAGE_ENTRIES] __attribute__(
    be 8) - see task_reap()'s call to paging_free_directory(). */
 static uint8_t directory_used[MAX_TASK_DIRECTORIES];
 
-uint32_t paging_kernel_directory_phys(void)
+uintptr_t paging_kernel_directory_phys(void)
 {
     return (uint32_t)page_directory;
 }
 
-uint32_t paging_clone_kernel_directory(void)
+uintptr_t paging_clone_kernel_directory(void)
 {
     int slot = -1;
     for (int i = 0; i < MAX_TASK_DIRECTORIES; i++)
@@ -381,7 +456,7 @@ uint32_t paging_clone_kernel_directory(void)
    called twice, or passed something that was never a cloned directory
    in the first place) - safer to silently ignore than to corrupt an
    unrelated slot from a bad address. */
-void paging_free_directory(uint32_t dir_phys)
+void paging_free_directory(uintptr_t dir_phys)
 {
     for (int i = 0; i < MAX_TASK_DIRECTORIES; i++)
     {
@@ -393,7 +468,7 @@ void paging_free_directory(uint32_t dir_phys)
     }
 }
 
-void paging_switch_directory(uint32_t phys_addr)
+void paging_switch_directory(uintptr_t phys_addr)
 {
     asm volatile("mov %0, %%cr3" : : "r"(phys_addr) : "memory");
 }
@@ -503,7 +578,7 @@ static void free_task_private_table(pte_t *pt)
     }
 }
 
-uint32_t paging_map_private_page(uint32_t dir_phys, uint32_t vaddr)
+uintptr_t paging_map_private_page(uintptr_t dir_phys, uintptr_t vaddr)
 {
     pde_t *dir = (pde_t *)dir_phys;
     uint32_t pd_index = vaddr >> 22;
@@ -559,7 +634,7 @@ uint32_t paging_map_private_page(uint32_t dir_phys, uint32_t vaddr)
     return frame;
 }
 
-void paging_free_private_pages(uint32_t dir_phys)
+void paging_free_private_pages(uintptr_t dir_phys)
 {
     pde_t *dir = (pde_t *)dir_phys;
     for (uint32_t pd_index = 0; pd_index < PAGE_ENTRIES; pd_index++)
@@ -587,7 +662,7 @@ void paging_free_private_pages(uint32_t dir_phys)
     }
 }
 
-void paging_share_pde(uint32_t dst_dir_phys, uint32_t src_dir_phys, uint32_t vaddr)
+void paging_share_pde(uintptr_t dst_dir_phys, uintptr_t src_dir_phys, uintptr_t vaddr)
 {
     pde_t *dst = (pde_t *)dst_dir_phys;
     pde_t *src = (pde_t *)src_dir_phys;

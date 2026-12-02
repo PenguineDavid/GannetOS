@@ -10,7 +10,7 @@
 
 /* Selector layout. Kernel code/data KEEP the same values boot.asm's own
    minimal GDT already used (0x08/0x10) so nothing else in the codebase -
-   idt.c's gate installs, isr_wrappers.s, task.c - needs to change when
+   idt.c's gate installs, isr_wrappers.S, task.c - needs to change when
    gdt_init() replaces that minimal GDT with this real one. User code/data
    and the TSS are new. The `| 3` on the user selectors sets RPL=3 in the
    selector itself, which is what actually matters for the privilege
@@ -82,7 +82,7 @@ void gdt_init(void);
    Called from the scheduler on every switch to a ring3 task, same as
    paging_switch_directory() is called for CR3. Safe to call even before
    any ring3 task exists (harmless, just unused). */
-void tss_set_kernel_stack(uint32_t esp0);
+void tss_set_kernel_stack(uintptr_t esp0);
 
 /* Sets up a SECOND, completely independent TSS and installs it as a
    hardware TASK GATE for vector 8 (#DF, double fault) in the IDT -
@@ -98,6 +98,6 @@ void tss_set_kernel_stack(uint32_t esp0);
    Must run after gdt_init() (extends the same GDT) and after
    paging_init() (needs a real, valid page directory to put in the new
    TSS's cr3 field - pass paging_kernel_directory_phys()). */
-void df_handler_init(uint32_t kernel_cr3);
+void df_handler_init(uintptr_t kernel_cr3);
 
 #endif

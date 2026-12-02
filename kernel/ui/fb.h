@@ -26,6 +26,9 @@ typedef struct
 extern fb_info_t fb_info;
 
 void fb_init(void);
+// Same, for platforms that describe the framebuffer themselves rather than
+// through the x86 boot sector's block at 0x5000. Does not recompute the pitch.
+void fb_init_with_info(const fb_info_t *info);
 void fb_putpixel(uint32_t x, uint32_t y, uint32_t color);
 void fb_fillrect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color);
 void fb_clear(uint32_t color);

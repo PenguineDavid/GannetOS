@@ -11,10 +11,12 @@
 #include <stdint.h>
 #include <string.h>
 
-/* Must match filesys/fs.h and tools/fswrite.c - this tool doesn't include
-   fs.h since it operates on a raw disk image, not through the kernel's
-   own fs driver, so the on-disk layout constants are duplicated here. */
-#define FS_SUPER_SECTOR 256
+/* Must match filesys/fs.h and tools/fswrite.c. This tool has its OWN copy of
+   these two constants (fswrite.c has another, fs.h is the source of truth):
+   it doesn't include fs.h since it operates on a raw disk image, not through
+   the kernel's own fs driver. If FS_SUPER_SECTOR changes in fs.h, change it
+   here and in fswrite.c as well. See the list at the top of fs.h. */
+#define FS_SUPER_SECTOR 512
 #define FS_MAGIC 0x504E4753u
 
 int main(int argc, char **argv)

@@ -16,6 +16,8 @@
 #define NULL ((void *)0)
 #endif
 
+// if only we had printf :)
+
 /* Global syscall dispatch table set during process initialization */
 extern app_api_t *g_api;
 

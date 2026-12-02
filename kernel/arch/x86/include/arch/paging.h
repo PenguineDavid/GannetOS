@@ -57,12 +57,12 @@ int paging_enabled(void);
 /* Physical address of the master (kernel) page directory - what task 0
    (kernel_main's own context) uses; already loaded into CR3 by
    paging_init(). */
-uint32_t paging_kernel_directory_phys(void);
+uintptr_t paging_kernel_directory_phys(void);
 
 /* Returns the physical address of a new page directory, shallow-copied
    from the master one (see above). Returns 0 if the directory pool is
    exhausted. */
-uint32_t paging_clone_kernel_directory(void);
+uintptr_t paging_clone_kernel_directory(void);
 
 /* Returns a directory obtained from paging_clone_kernel_directory() back
    to the pool - see paging.c for why this matters (without it, the pool
@@ -71,13 +71,13 @@ uint32_t paging_clone_kernel_directory(void);
    once per successful paging_clone_kernel_directory() call, once that
    task is fully done (see task_reap()) - never call this while the
    directory might still be in use (e.g. still loaded in CR3). */
-void paging_free_directory(uint32_t dir_phys);
+void paging_free_directory(uintptr_t dir_phys);
 
 /* Loads phys_addr into CR3. Cheap-ish but not free (flushes the TLB) -
    callers that switch frequently should skip the call entirely when
    phys_addr already equals what's currently loaded, as task.c's
    scheduler does. */
-void paging_switch_directory(uint32_t phys_addr);
+void paging_switch_directory(uintptr_t phys_addr);
 
 /* ---- Stage 3: actual isolation ----
    Maps ONE 4KB page at `vaddr` within the page directory at `dir_phys`
@@ -110,15 +110,20 @@ void paging_switch_directory(uint32_t phys_addr);
    pages within one slot get mapped in.
    Returns the mapped frame's physical address, or 0 if the frame pool is
    exhausted. */
-uint32_t paging_map_private_page(uint32_t dir_phys, uint32_t vaddr);
+uintptr_t paging_map_private_page(uintptr_t dir_phys, uintptr_t vaddr);
 
 /* Marks an already-identity-mapped range as ring3-accessible (OR's
    PAGE_USER into both PDE and PTE) - see paging.c for the full
    reasoning. Used once at boot for the fixed regions ring3 app code
    needs to reach directly (not via a syscall): the app exec buffer,
-   its stack, and the kernel-authored syscall trampolines/crt0. Does
-   nothing for any page that isn't mapped yet. */
-void paging_mark_kernel_region_user(uint32_t vaddr, uint32_t length);
+   its stack, and the kernel-authored syscall trampolines/crt0/API table.
+   Does nothing for any page that isn't mapped yet. */
+void paging_mark_kernel_region_user(uintptr_t vaddr, uintptr_t length);
+
+/* Returns the raw PDE/PTE for a virtual address in an identity-accessible
+   page directory. Missing levels are reported as zero entries. */
+void paging_get_directory_entries(uintptr_t dir_phys, uintptr_t vaddr,
+                                  uint32_t *pde_out, uint32_t *pte_out);
 
 /* Frees every private page this directory OWNS - not merely sees. Each
    private table (see paging.c's task-private-table pool) records which
@@ -134,7 +139,7 @@ void paging_mark_kernel_region_user(uint32_t vaddr, uint32_t length);
    paging_free_directory() - the directory's own slot in the directory
    pool gets reused the moment that runs, so anything not reclaimed
    here first is reclaimed nowhere. */
-void paging_free_private_pages(uint32_t dir_phys);
+void paging_free_private_pages(uintptr_t dir_phys);
 
 /* Copies ONE page-directory entry (the whole 4MB PDE slot containing
    vaddr) from src_dir_phys into dst_dir_phys, so dst's directory now
@@ -153,13 +158,13 @@ void paging_free_private_pages(uint32_t dir_phys);
    leaves an unowned slot alone on its own, so a shared slot only ever
    gets freed once, when the ORIGINAL owner (src) is reaped - never
    when a directory that merely shares it via this call is. */
-void paging_share_pde(uint32_t dst_dir_phys, uint32_t src_dir_phys, uint32_t vaddr);
+void paging_share_pde(uintptr_t dst_dir_phys, uintptr_t src_dir_phys, uintptr_t vaddr);
 
 /* Clears PAGE_PRESENT on one already-mapped page (and flushes the TLB
    for it) - see paging.c for the full reasoning. Used to punch stack
    guard pages so a stack overflow page-faults instead of silently
    corrupting whatever's mapped next. Does nothing if the page isn't
    mapped. */
-void paging_unmap_page(uint32_t vaddr);
+void paging_unmap_page(uintptr_t vaddr);
 
 #endif

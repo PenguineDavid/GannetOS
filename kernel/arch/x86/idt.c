@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 
-#include "kernel/arch/x86/idt.h"
+#include "arch/idt.h"
 #include <stdint.h>
 
 #define IDT_ENTRIES 256
@@ -14,10 +14,10 @@ static struct idt_ptr idt_p = {0, 0};
 /* Default handler for any unhandled interrupt -- just irets */
 extern void isr_default();
 /* For the handful of exceptions that push a CPU error code -- discards
-   it before returning, see shell/isr_wrappers.s for why this matters. */
+   it before returning, see shell/arch/x86/isr_wrappers.S for why this matters. */
 extern void isr_err_stub();
 
-void idt_set_gate(uint8_t num, uint32_t base, uint16_t selector, uint8_t flags)
+void idt_set_gate(uint8_t num, uintptr_t base, uint16_t selector, uint8_t flags)
 {
     idt[num].base_low = base & 0xFFFF;
     idt[num].base_high = (base >> 16) & 0xFFFF;

@@ -18,7 +18,7 @@
 void keyboard_init(void);
 void keyboard_handler(void);
 
-/* Raw input mode -- see shell/keyboard.c for details. Used by loader.c
+/* Raw input mode -- see kernel/drivers/keyboard/keyboard.c for details. Used by loader.c
    to give a running app a live, unbuffered-by-the-shell keystroke feed. */
 void kb_set_raw_mode(int on);
 int kb_raw_getchar(void);

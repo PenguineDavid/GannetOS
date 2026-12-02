@@ -47,13 +47,13 @@ typedef void (*task_entry_ring3_t)(void);
 
 typedef struct
 {
-    uint32_t     esp;    // saved stack pointer; only valid while not RUNNING
-    uint32_t     cr3;    // this task's own page directory (see paging.h Phase 2)
+    uintptr_t    esp;    // saved stack pointer; only valid while not RUNNING
+    uintptr_t    cr3;    // this task's own page directory (see paging.h Phase 2)
     task_state_t state;
     char         name[TASK_NAME_MAX];
     pid_t        id;
     uint8_t      is_ring3;         // 1 if this task's own code runs at CPL3
-    uint32_t     kernel_stack_top; // TSS.esp0 while this task is RUNNING - only meaningful when is_ring3
+    uintptr_t    kernel_stack_top; // TSS.esp0 while this task is RUNNING - only meaningful when is_ring3
     // -1 if this task was NOT created via task_create_ring3_child (every
     // path except SYS_SPAWN_TASK sets this), otherwise the id of the
     // task that spawned it via SYS_SPAWN_TASK - lets task_reap() find
@@ -63,6 +63,11 @@ typedef struct
     // task 0 (the boot "main" task - see task_init) is a real, valid
     // id, so 0 can't double as a "no parent" sentinel here.
     pid_t        parent_id;
+    /* FXSAVE image: x87 + SSE state, saved/restored around every context
+       switch so floating-point tasks can't corrupt one another's registers
+       (i386 apps use the x87 stack, x86_64 apps keep float/double in xmm).
+       16-byte alignment is a hardware requirement of FXSAVE/FXRSTOR. */
+    uint8_t      fx[512] __attribute__((aligned(16)));
 } task_t;
 
 // Must be called once, before pit_init(). Claims slot 0 for whichever
@@ -81,7 +86,7 @@ pid_t task_create(task_entry_t entry, void *arg, const char *name);
 
 /* Like task_create, but the new task's own code begins executing at
    CPL3 (ring3) instead of CPL0, via an iret rather than a plain call -
-   see ring3_entry_trampoline in isr_wrappers.s.
+   see ring3_entry_trampoline in isr_wrappers.S.
    `entry` MUST be an address that this task's own page directory maps
    with PAGE_USER set (see paging_map_private_page) - typically a stub
    copied into that task's private page at APP_PRIVATE_VADDR. A kernel
@@ -104,11 +109,11 @@ pid_t task_create(task_entry_t entry, void *arg, const char *name);
    runs, without needing to switch to the new task's own directory
    first. That's how a ring3 task ends up with anything ring3-executable
    to run in the first place - see kernel.c's ring3 smoke test. */
-pid_t task_create_ring3(uint32_t entry, uint32_t user_stack_top, const char *name, uint32_t *out_private_frame);
+pid_t task_create_ring3(uintptr_t entry, uintptr_t user_stack_top, const char *name, uintptr_t *out_private_frame);
 
 /* Spawns a REAL app at ring3: app_main_addr is called as
    app_main_addr(argc, argv, api) at CPL3, using a real cdecl call (see
-   app_entry_trampoline/user_app_crt0 in isr_wrappers.s) rather than the
+   app_entry_trampoline/user_app_crt0 in isr_wrappers.S) rather than the
    raw iret task_create_ring3 does - so, unlike task_create_ring3, this
    is safe to use with an ordinary C entry point that expects real
    arguments, matching sys/syscall.h's app_entry_t signature exactly.
@@ -122,18 +127,19 @@ pid_t task_create_ring3(uint32_t entry, uint32_t user_stack_top, const char *nam
    function DOES map this directory's TASK_PRIVATE_VADDR scratch page,
    the same as task_create/task_create_ring3 already do for their own
    directories.
-   `api` MUST point to a ring3-readable api_t - i.e. loader.c's
-   g_ring3_api, whose function pointers are syscall trampolines, never
-   g_api, whose function pointers are the real privileged kernel
-   functions themselves. Handing a ring3 task &g_api would let it call
-   kernel code directly at CPL3 with no syscall gate involved at all -
-   exactly the hazard this whole redesign exists to close.
+   `api` MUST point to a ring3-readable api_t, such as g_ring3_api,
+   whose function pointers are syscall trampolines, never g_api, whose
+   function pointers are the real privileged kernel functions
+   themselves. Handing a ring3 task &g_api
+   would let it call kernel code directly at CPL3 with no syscall gate
+   involved at all - exactly the hazard this whole redesign exists to
+   close.
    argv's contents (each string) must also be ring3-readable, for the
    same reason - copy them into the app's own private memory rather
    than pointing at anything kernel-owned.
    Returns the task id (>= 0) on success, or -1 if the task table is
    full or the TASK_PRIVATE_VADDR mapping fails (frame pool exhausted). */
-pid_t task_create_app_ring3(uint32_t dir_phys, uint32_t app_main_addr, int argc, char **argv, void *api, uint32_t user_stack_top, const char *name);
+pid_t task_create_app_ring3(uintptr_t dir_phys, uintptr_t app_main_addr, int argc, char **argv, void *api, uintptr_t user_stack_top, const char *name);
 
 /* Spawns a ring3 SIBLING of the CURRENTLY RUNNING task: entry(arg) -
    task_entry_t, the same void(*)(void*) signature task_create() uses -
@@ -149,7 +155,7 @@ pid_t task_create_app_ring3(uint32_t dir_phys, uint32_t app_main_addr, int argc,
    for the intended "sibling task, shared code and globals, private
    stack and scratch page" semantics this preserves.
    arg is delivered to entry as an ordinary cdecl call argument via
-   ring3_entry_arg_trampoline/user_task_arg_crt0 (isr_wrappers.s) - the
+   ring3_entry_arg_trampoline/user_task_arg_crt0 (isr_wrappers.S) - the
    same "iret into a small ring3-reachable stub that does the actual
    push-and-call" pattern app_entry_trampoline/user_app_crt0 already
    use for app_main's arguments, applied to task_entry_t's one-argument
@@ -174,12 +180,17 @@ pid_t task_create_app_ring3(uint32_t dir_phys, uint32_t app_main_addr, int argc,
    full, the calling task isn't itself a valid ring3 task with a
    private directory to share from, or a mapping fails (pool
    exhausted). */
-pid_t task_create_ring3_child(uint32_t entry, void *arg, const char *name);
+pid_t task_create_ring3_child(uintptr_t entry, void *arg, const char *name);
 
 // Voluntarily gives up the CPU to the next READY task, if any. Safe to
 // call with interrupts enabled; disables them only for the duration of
 // the actual switch.
 void task_yield(void);
+
+/* Request cancellation of the currently foreground app. The request is
+   honored when a ring3 task next yields or receives a timer tick. */
+void task_request_cancel(void);
+void task_clear_cancel(void);
 
 // Marks the calling task ZOMBIE and switches away. Never returns.
 void task_exit(void);
@@ -197,7 +208,7 @@ pid_t task_current_id(void);
 // find what to share the new child's code/data FROM (see
 // task_create_ring3_child). 0 if no task has been set current yet
 // (shouldn't happen once task_init() has run).
-uint32_t task_current_cr3(void);
+uintptr_t task_current_cr3(void);
 
 /* True once the task with this id has called task_exit() (or its ring3
    equivalent, SYS_EXIT_TASK) and is sitting as a TASK_ZOMBIE - i.e. it's

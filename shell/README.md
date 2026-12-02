@@ -36,7 +36,19 @@ identifier inside `$((...))` is **not** expanded (you need the `$`, e.g.
 `$(($i + 5))`, not `$((i + 5))`) - this is deliberate, not a missing
 feature.
 
-## `isr_wrappers.s`
+## `isr_wrappers.S`
+
+Per-architecture, in `shell/arch/<arch>/isr_wrappers.S`: `x86` and `x86_64`
+each have their own, providing the same entry points under the same names.
+`aarch64` has no `isr_wrappers.S`: its exception vector table and `svc` entry
+are in `shell/arch/aarch64/vectors.S` (see `kernel/arch/aarch64/README.md`).
+The text below documents the `x86` version. The `x86_64` one differs as
+follows: CPU exceptions 0-31 each get their own stub that builds a uniform
+register frame (`struct isr_frame` in `kernel/arch/x86_64/isr.h`) and calls
+`exception_handler()`, which includes the page-fault path; `#DF` runs on its
+own IST stack (`isr_df_stub`); there is no `isr_err_stub`, `gdt_flush` or
+`tss_flush` (the GDT and TSS are loaded from C in `gdt.c`); and `syscall_isr`
+preserves every register except `rax`.
 
 Every interrupt/exception entry point, and every place execution crosses
 a CPL boundary (ring0↔ring3). No header - these are `extern`-declared

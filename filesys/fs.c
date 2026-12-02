@@ -5,6 +5,7 @@
 
 #include "filesys/fs.h"
 #include "filesys/ata.h"
+#include "asm/dbg.h"
 #include <stdint.h>
 
 /* ------------------------------------------------------------------ */
@@ -67,18 +68,40 @@ static void str_copy(char *d, const char *s, int max)
 /* ------------------------------------------------------------------ */
 #define INODES_PER_SECTOR (512 / sizeof(struct fs_inode))
 
+static uint8_t inode_table_cache[FS_INODE_SECTORS][512];
+static int inode_table_cache_valid;
+
+static int inode_table_load(void)
+{
+    if (inode_table_cache_valid)
+    {
+        return 0;
+    }
+
+    for (uint32_t sector = 0; sector < FS_INODE_SECTORS; sector++)
+    {
+        if (ata_read_sector(FS_INODE_START + sector, inode_table_cache[sector]))
+        {
+            return -1;
+        }
+    }
+    inode_table_cache_valid = 1;
+    return 0;
+}
+
 static int inode_read(int idx, struct fs_inode *out)
 {
     if (idx < 0 || idx >= FS_MAX_INODES)
     {
         return -1;
     }
-    uint8_t sb[512];
-    if (ata_read_sector((uint32_t)(FS_INODE_START + idx / INODES_PER_SECTOR), sb))
+    if (inode_table_load())
     {
         return -1;
     }
-    mem_copy(out, sb + (idx % INODES_PER_SECTOR) * sizeof(struct fs_inode), sizeof(struct fs_inode));
+    uint32_t sector = (uint32_t)idx / INODES_PER_SECTOR;
+    uint32_t offset = ((uint32_t)idx % INODES_PER_SECTOR) * sizeof(struct fs_inode);
+    mem_copy(out, inode_table_cache[sector] + offset, sizeof(struct fs_inode));
     return 0;
 }
 
@@ -88,13 +111,28 @@ static int inode_write(int idx, const struct fs_inode *in)
     {
         return -1;
     }
-    uint8_t sb[512];
-    if (ata_read_sector((uint32_t)(FS_INODE_START + idx / INODES_PER_SECTOR), sb))
+    dbg_line("IW enter idx=", (uint32_t)idx);
+    if (inode_table_load())
+    {
+        dbg_str("IW table-load FAILED\n");
+        return -1;
+    }
+    dbg_str("IW table-loaded\n");
+    uint32_t sector = (uint32_t)idx / INODES_PER_SECTOR;
+    uint32_t offset = ((uint32_t)idx % INODES_PER_SECTOR) * sizeof(struct fs_inode);
+    dbg_line("IW sector=", sector);
+    dbg_line("IW offset=", offset);
+    uint8_t updated_sector[512];
+    mem_copy(updated_sector, inode_table_cache[sector], sizeof(updated_sector));
+    dbg_str("IW copy1-done\n");
+    mem_copy(updated_sector + offset, in, sizeof(struct fs_inode));
+    dbg_str("IW copy2-done\n");
+    if (ata_write_sector(FS_INODE_START + sector, updated_sector))
     {
         return -1;
     }
-    mem_copy(sb + (idx % INODES_PER_SECTOR) * sizeof(struct fs_inode), in, sizeof(struct fs_inode));
-    return ata_write_sector((uint32_t)(FS_INODE_START + idx / INODES_PER_SECTOR), sb);
+    mem_copy(inode_table_cache[sector], updated_sector, sizeof(updated_sector));
+    return 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -112,6 +150,8 @@ static int inode_write(int idx, const struct fs_inode *in)
    triggered once roughly 1.4MB of data had been allocated somewhere on disk -
    the kind of bug that looks like unrelated memory corruption far from its
    actual cause. */
+/* One of several hand-maintained copies of the image layout, see the list at
+   the top of fs.h. */
 #define FS_TOTAL_SECTORS 8192
 #define BITMAP_WORDS (((FS_TOTAL_SECTORS - FS_DATA_START) + 31) / 32)
 static uint32_t alloc_bitmap[BITMAP_WORDS];
@@ -165,6 +205,7 @@ static struct fs_fd fds[FS_MAX_OPEN];
 /* ------------------------------------------------------------------ */
 int fs_init(void)
 {
+    inode_table_cache_valid = 0;
     for (int i = 0; i < FS_MAX_OPEN; i++)
     {
         fds[i].inode_idx = -1;
@@ -317,16 +358,21 @@ int fs_isdir(const char *path)
 
 int fs_mkdir(const char *path)
 {
+    dbg_str("MKDIR enter\n");
     if (fs_find(path) >= 0)
     {
+        dbg_str("MKDIR exists\n");
         return -1; /* already exists */
     }
+    dbg_str("MKDIR find-done\n");
 
     /* Bug fix: refuse to create a directory whose parent does not exist. */
     if (!parent_exists(path))
     {
+        dbg_str("MKDIR no-parent\n");
         return -1;
     }
+    dbg_str("MKDIR parent-ok\n");
 
     int idx = -1;
     for (int i = 0; i < FS_MAX_INODES; i++)
@@ -342,16 +388,22 @@ int fs_mkdir(const char *path)
             break;
         }
     }
+    dbg_line("MKDIR free-idx=", (uint32_t)idx);
     if (idx < 0)
     {
         return -1;
     }
 
     struct fs_inode inode;
+    dbg_str("MKDIR pre-zero\n");
     mem_zero(&inode, sizeof(inode));
+    dbg_str("MKDIR post-zero\n");
     str_copy(inode.name, path, FS_NAME_MAX);
+    dbg_str("MKDIR post-strcopy\n");
     inode.type = FS_TYPE_DIR;
-    return inode_write(idx, &inode);
+    int rc = inode_write(idx, &inode);
+    dbg_line("MKDIR inode_write rc=", (uint32_t)rc);
+    return rc;
 }
 
 int fs_rmdir(const char *path)
