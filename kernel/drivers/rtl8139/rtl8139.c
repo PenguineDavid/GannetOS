@@ -6,7 +6,7 @@
 #include "kernel/drivers/rtl8139/rtl8139.h"
 #include "kernel/drivers/pci/pci.h"
 #include "kernel/drivers/pic/pic.h"
-#include "kernel/arch/x86/idt.h"
+#include "arch/idt.h"
 #include "asm/io.h"
 #include "kernel/ui/terminal.h"
 #include <stdint.h>
@@ -60,10 +60,10 @@ static uint16_t io_base = 0;
 static uint8_t mac_addr[6];
 static int initialized = 0;
 
-extern void rtl8139_isr(void); /* isr_wrappers.s */
+extern void rtl8139_isr(void); /* isr_wrappers.S */
 static uint8_t irq_number = 0;
 
-/* Called from rtl8139_isr (isr_wrappers.s) on every IRQ this card
+/* Called from rtl8139_isr (isr_wrappers.S) on every IRQ this card
    raises. Doesn't actually move any data - rtl8139_receive() does that
    by polling, which keeps this driver's very first cut simple (no
    producer/consumer queue needed between an ISR and whatever's asking
@@ -133,7 +133,7 @@ int rtl8139_init(void)
         rx_buffer[i] = 0;
     }
     rx_read_offset = 0;
-    outl(io_base + REG_RBSTART, (uint32_t)rx_buffer);
+    outl(io_base + REG_RBSTART, (uint32_t)(uintptr_t)rx_buffer);
 
     /* IMR: which conditions actually raise an IRQ. ROK/TOK cover the
        normal cases this driver cares about (a frame arrived / a send
@@ -164,7 +164,7 @@ int rtl8139_init(void)
        pci.h's own note on this). idt_set_gate's flags (0x8E) match
        every other hardware ISR in this codebase (keyboard, mouse, PIT):
        present, ring0, 32-bit interrupt gate. */
-    idt_set_gate(0x20 + irq_number, (uint32_t)rtl8139_isr, 0x08, 0x8E);
+    idt_set_gate(0x20 + irq_number, (uintptr_t)rtl8139_isr, 0x08, 0x8E);
     /* Unmask this line on whichever PIC it lives on - master for
        irq_number < 8, slave (and the master's cascade line, IRQ2, which
        pic_remap already leaves unmasked) otherwise. */
@@ -238,7 +238,7 @@ int rtl8139_send(const void *data, uint16_t len)
         tx_buf[i] = ((const uint8_t *)data)[i];
     }
 
-    outl(io_base + REG_TSAD0 + slot * 4, (uint32_t)tx_buf);
+    outl(io_base + REG_TSAD0 + slot * 4, (uint32_t)(uintptr_t)tx_buf);
     /* Writing the length to TSD is what actually triggers the send -
        everything above just got the buffer ready. Ethernet has a 60-
        byte minimum frame size (before the 4-byte FCS the card appends

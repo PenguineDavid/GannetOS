@@ -5,8 +5,9 @@
 
 #include "kernel/drivers/keyboard/keyboard.h"
 #include "shell/shell.h"
-#include "kernel/arch/x86/idt.h"
+#include "arch/idt.h"
 #include "kernel/drivers/pic/pic.h"
+#include "kernel/proc/task.h"
 #include "asm/io.h"
 #include <stdint.h>
 
@@ -30,6 +31,8 @@ static const char scancode_ascii_shift[] = {
 #define SC_RSHIFT 0x36
 #define SC_LSHIFT_REL 0xAA
 #define SC_RSHIFT_REL 0xB6
+#define SC_CTRL 0x1D
+#define SC_CTRL_REL 0x9D
 #define SC_CAPS 0x3A
 #define SC_EXTENDED 0xE0
 #define SC_EXT_UP 0x48
@@ -41,6 +44,7 @@ static const char scancode_ascii_shift[] = {
 #define SC_EXT_DEL 0x53
 
 static uint8_t shift_held = 0;
+static uint8_t ctrl_held = 0;
 static uint8_t caps_on = 0;
 static uint8_t extended = 0;
 
@@ -129,6 +133,18 @@ void keyboard_handler(void)
     if (extended)
     {
         extended = 0;
+        if (scancode == SC_CTRL)
+        {
+            ctrl_held = 1;
+            pic_send_eoi(1);
+            return;
+        }
+        if (scancode == SC_CTRL_REL)
+        {
+            ctrl_held = 0;
+            pic_send_eoi(1);
+            return;
+        }
         if (!(scancode & 0x80) && !raw_mode)
         {
             switch (scancode)
@@ -158,6 +174,19 @@ void keyboard_handler(void)
                     break;
             }
         }
+        pic_send_eoi(1);
+        return;
+    }
+
+    if (scancode == SC_CTRL)
+    {
+        ctrl_held = 1;
+        pic_send_eoi(1);
+        return;
+    }
+    if (scancode == SC_CTRL_REL)
+    {
+        ctrl_held = 0;
         pic_send_eoi(1);
         return;
     }
@@ -203,7 +232,14 @@ void keyboard_handler(void)
         {
             if (raw_mode)
             {
-                raw_push(ascii);
+                if (ctrl_held && (ascii == 'c' || ascii == 'C'))
+                {
+                    task_request_cancel();
+                }
+                else
+                {
+                    raw_push(ascii);
+                }
             }
             else
             {
@@ -219,5 +255,5 @@ extern void keyboard_isr(void);
 
 void keyboard_init(void)
 {
-    idt_set_gate(IRQ1, (uint32_t)keyboard_isr, 0x08, 0x8E);
+    idt_set_gate(IRQ1, (uintptr_t)keyboard_isr, 0x08, 0x8E);
 }

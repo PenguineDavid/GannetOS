@@ -8,8 +8,8 @@
 
 #include <stdint.h>
 
-/* GannetOS only targets x86 (i386 today, x86_64 on the TODO list) - both
-   little-endian - while every protocol header in ethernet.h, arp.h,
+/* Every architecture GannetOS targets (x86, x86_64 and aarch64) is
+   little-endian, while every protocol header in ethernet.h, arp.h,
    ipv4.h and icmp.h is defined in network byte order (big-endian).
    net_swap16/32 do the same byte swap regardless of direction, since a
    swap is its own inverse; htons/ntohs/htonl/ntohl exist as separate

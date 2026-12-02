@@ -15,7 +15,7 @@
 #include "kernel/ui/fb.h"
 #include "kernel/ui/window.h"
 #include "kernel/proc/task.h"
-#include "kernel/arch/x86/paging.h"
+#include "arch/paging.h"
 #include <stdint.h>
 
 #define EXEC_BUF_SIZE (64 * 1024)
@@ -133,7 +133,7 @@ static void enable_fpu_sse(void)
 /* ------------------------------------------------------------------ */
 /* try_exec: load and run one absolute path as a normal app.          */
 /* ------------------------------------------------------------------ */
-extern app_api_t g_ring3_api; // kernel/user_trampolines.c
+extern app_api_t g_ring3_api; // kernel/proc/user_trampolines.c
 
 /* Ring3 app stack, sized in pages so it can be mapped into a new
    task's OWN private directory one paging_map_private_page() call per
@@ -212,7 +212,7 @@ static int try_exec(const char *path, int argc, char **argv)
        possible. */
     int staged_argc = stage_argv(argc, argv);
 
-    uint32_t dir_phys = paging_clone_kernel_directory();
+    uintptr_t dir_phys = paging_clone_kernel_directory();
     if (dir_phys == 0)
     {
         terminal_puts("try_exec: directory pool exhausted\n", TERMINAL_LIGHT_RED);
@@ -239,7 +239,7 @@ static int try_exec(const char *path, int argc, char **argv)
     uint32_t code_pages = (mem_size + PAGE_SIZE - 1) / PAGE_SIZE;
     for (uint32_t p = 0; p < code_pages; p++)
     {
-        uint32_t frame = paging_map_private_page(dir_phys, APP_LOAD_ADDR + p * PAGE_SIZE);
+        uintptr_t frame = paging_map_private_page(dir_phys, APP_LOAD_ADDR + p * PAGE_SIZE);
         if (frame == 0)
         {
             terminal_puts("try_exec: out of memory loading app code\n", TERMINAL_LIGHT_RED);
@@ -266,10 +266,10 @@ static int try_exec(const char *path, int argc, char **argv)
        to APP_STACK_VADDR-relative vaddrs - the same "bottom of the
        stack" placement the old shared design used, just now backed by
        a private frame instead of a shared static array. */
-    uint32_t stack_frame0 = 0;
+    uintptr_t stack_frame0 = 0;
     for (uint32_t p = 0; p < APP_STACK_PAGES; p++)
     {
-        uint32_t frame = paging_map_private_page(dir_phys, APP_STACK_VADDR + p * PAGE_SIZE);
+        uintptr_t frame = paging_map_private_page(dir_phys, APP_STACK_VADDR + p * PAGE_SIZE);
         if (frame == 0)
         {
             terminal_puts("try_exec: out of memory allocating app stack\n", TERMINAL_LIGHT_RED);
@@ -293,7 +293,7 @@ static int try_exec(const char *path, int argc, char **argv)
        all). argv itself (the pointer the app receives) is therefore
        also a vaddr: APP_STACK_VADDR + APP_ARGV_AREA_SIZE. */
     char *strings_dst = (char *)stack_frame0;
-    uint32_t *argv_ptrs_dst = (uint32_t *)(stack_frame0 + APP_ARGV_AREA_SIZE);
+    uintptr_t *argv_ptrs_dst = (uintptr_t *)(stack_frame0 + APP_ARGV_AREA_SIZE);
     for (int i = 0; i < staged_argc; i++)
     {
         uint32_t off = argv_stage_off[i], len = argv_stage_len[i];
@@ -304,24 +304,24 @@ static int try_exec(const char *path, int argc, char **argv)
         argv_ptrs_dst[i] = APP_STACK_VADDR + off;
     }
     char **ring3_argv = (char **)(APP_STACK_VADDR + APP_ARGV_AREA_SIZE);
-
     kb_set_raw_mode(1);
+    task_clear_cancel();
     enable_fpu_sse();
 
     /* Runs the app as a genuine ring3 task instead of calling entry()
-       directly at CPL0 - see task_create_app_ring3's own comment on
-       why it gets g_ring3_api (syscall trampolines) here, never g_api
-       (the real kernel functions g_ring3_api's trampolines actually
-       trap into). The calling task (the shell) just yields in a loop
+       directly at CPL0. g_ring3_api contains only syscall trampolines,
+       never g_api (the real kernel functions those trampolines trap
+       into). The calling task (the shell) just yields in a loop
        until the app reaches TASK_ZOMBIE, exactly mirroring the
        synchronous, blocking behaviour entry(...) had before - nothing
        about the CALLING side's control flow changes, only what
        privilege level the app's own code executes at, and now, what
        physical memory backs it. */
-    uint32_t user_stack_top = APP_STACK_VADDR + APP_STACK_SIZE;
+    uintptr_t user_stack_top = APP_STACK_VADDR + APP_STACK_SIZE;
 
-    pid_t app_id = task_create_app_ring3(dir_phys, (uint32_t)entry_ptr, staged_argc, ring3_argv,
-                                        &g_ring3_api, user_stack_top, "app");
+    pid_t app_id = task_create_app_ring3(
+        dir_phys, (uintptr_t)entry_ptr, staged_argc, ring3_argv,
+        &g_ring3_api, user_stack_top, "app");
     int rc = -1;
     if (app_id >= 0)
     {
@@ -336,7 +336,7 @@ static int try_exec(const char *path, int argc, char **argv)
            is what returns those too, via paging_free_private_pages). */
         task_reap(app_id);
         /* Exit code isn't plumbed back from SYS_EXIT_TASK yet (see
-           user_app_crt0's own comment in isr_wrappers.s) - 0 stands in
+           user_app_crt0's own comment in isr_wrappers.S) - 0 stands in
            for "ran and returned" until that's wired up. */
         rc = 0;
     }
@@ -351,6 +351,7 @@ static int try_exec(const char *path, int argc, char **argv)
     }
 
     kb_set_raw_mode(0);
+    task_clear_cancel();
     return rc;
 }
 

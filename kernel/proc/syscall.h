@@ -19,7 +19,7 @@
    ABI: eax = syscall number on entry, args in ebx/ecx/edx/esi/edi (up to
    5, unused ones ignored by whichever handler doesn't need them), return
    value in eax on return. ebx/ecx/edx/esi/edi are left exactly as the
-   caller set them (the ISR stub in shell/isr_wrappers.s only ever pushes
+   caller set them (the ISR stub in shell/arch/<arch>/isr_wrappers.S only ever pushes
    copies of them, never assigns back into the registers) - only eax
    changes across the call.
 
@@ -56,6 +56,12 @@ enum
     SYS_DNS_RESOLVE,
     SYS_ICMP_PING,
     SYS_HTTP_GET,
+    SYS_TCP_CONNECT,
+    SYS_TCP_SEND,
+    SYS_TCP_RECV,
+    SYS_TCP_CLOSE,
+    SYS_TCP_STATE,
+    SYS_SSH_PROBE,
     SYS_COUNT
 };
 
@@ -67,7 +73,7 @@ enum
    on entry into syscall_isr). */
 void syscall_init(void);
 
-/* Called only from syscall_isr (shell/isr_wrappers.s), never directly
+/* Called only from syscall_isr (shell/arch/<arch>/isr_wrappers.S), never directly
    from C. Looks `num` up in the internal dispatch table and calls the
    matching handler with a1..a5, or returns (uint32_t)-1 for an unknown
    syscall number. */

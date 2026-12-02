@@ -50,8 +50,14 @@ int app_main(int argc, char **argv, app_api_t *api)
     char text_buffer[512];
     int text_length = join_words(argv, argc, text_buffer, (int)sizeof(text_buffer));
 
-    api->fs_write(file_descriptor, text_buffer, (uint32_t)text_length);
+    ssize_t bytes_written = api->fs_write(file_descriptor, text_buffer,
+                                          (uint32_t)text_length);
     api->fs_close(file_descriptor);
+    if (bytes_written != text_length)
+    {
+        api->puts_col("write: disk write failed or was incomplete\n", api->col_red);
+        return 1;
+    }
     api->puts_col("written\n", api->col_green);
     return 0;
 }

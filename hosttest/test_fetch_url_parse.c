@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 
-/* Host-testable check of apps/fetch.c's parse_url() and
+/* Host-testable check of apps/fetch.c's HTTP-only parse_url() and
    default_filename() - the two pieces of that app with actual logic
    worth getting wrong (splitting host/port/path, and picking a
    filename when the caller doesn't supply one). Duplicates them rather
@@ -38,6 +38,11 @@ static int parse_unsigned_int(const char *text, int *value)
         {
             return 0;
         }
+        if (parsed_value > 6553 ||
+            (parsed_value == 6553 && *text > '5'))
+        {
+            return 0;
+        }
         parsed_value = parsed_value * 10 + (*text - '0');
         text++;
     }
@@ -49,10 +54,21 @@ static int parse_unsigned_int(const char *text, int *value)
 static int parse_url(const char *url, char *host, int *port, char *path)
 {
     const char *cursor = url;
-    if (cursor[0] == 'h' && cursor[1] == 't' && cursor[2] == 't' && cursor[3] == 'p' && cursor[4] == ':' &&
+    if (cursor[0] == 'h' && cursor[1] == 't' && cursor[2] == 't' &&
+        cursor[3] == 'p' && cursor[4] == ':' &&
         cursor[5] == '/' && cursor[6] == '/')
     {
         cursor += 7;
+    }
+    else
+    {
+        for (const char *scheme = cursor; *scheme && *scheme != '/'; scheme++)
+        {
+            if (scheme[0] == ':' && scheme[1] == '/' && scheme[2] == '/')
+            {
+                return 0;
+            }
+        }
     }
 
     int host_length = 0;
@@ -67,14 +83,19 @@ static int parse_url(const char *url, char *host, int *port, char *path)
         }
         else if (reading_port)
         {
-            if (port_length < (int)sizeof(port_text) - 1)
+            if (port_length >= (int)sizeof(port_text) - 1)
             {
-                port_text[port_length++] = *cursor;
+                return 0;
             }
+            port_text[port_length++] = *cursor;
         }
         else if (host_length < URL_PART_MAX - 1)
         {
             host[host_length++] = *cursor;
+        }
+        else
+        {
+            return 0;
         }
         cursor++;
     }
@@ -90,17 +111,23 @@ static int parse_url(const char *url, char *host, int *port, char *path)
     if (port_length > 0)
     {
         int parsed_port;
-        if (parse_unsigned_int(port_text, &parsed_port) && parsed_port > 0 && parsed_port <= 65535)
+        if (!parse_unsigned_int(port_text, &parsed_port) ||
+            parsed_port <= 0 || parsed_port > 65535)
         {
-            *port = parsed_port;
+            return 0;
         }
+        *port = parsed_port;
     }
 
     if (*cursor == '/')
     {
         int path_length = 0;
-        while (*cursor && path_length < URL_PART_MAX - 1)
+        while (*cursor)
         {
+            if (path_length >= URL_PART_MAX - 1)
+            {
+                return 0;
+            }
             path[path_length++] = *cursor++;
         }
         path[path_length] = '\0';
@@ -159,11 +186,14 @@ static void check_url(const char *name, const char *url,
     char actual_host[URL_PART_MAX];
     char actual_path[URL_PART_MAX];
     int actual_port = -1;
-    int parse_succeeded = parse_url(url, actual_host, &actual_port, actual_path);
+    int parse_succeeded = parse_url(url, actual_host, &actual_port,
+                                    actual_path);
     int test_passed = parse_succeeded && strcmp(actual_host, expected_host) == 0 &&
-                      actual_port == expected_port && strcmp(actual_path, expected_path) == 0;
-    printf("%s: %s (got host=\"%s\" port=%d path=\"%s\")\n",
-           test_passed ? "PASS" : "FAIL", name, actual_host, actual_port, actual_path);
+                      actual_port == expected_port &&
+                 strcmp(actual_path, expected_path) == 0;
+        printf("%s: %s (got host=\"%s\" port=%d path=\"%s\")\n",
+           test_passed ? "PASS" : "FAIL", name, actual_host, actual_port,
+            actual_path);
     if (!test_passed)
     {
         failures++;
@@ -192,8 +222,6 @@ int main(void)
     check_url("no scheme, explicit port, no path", "example.com:8080",
               "example.com", 8080, "/");
     check_url("root path only", "http://example.com/", "example.com", 80, "/");
-    check_url("out-of-range port falls back to 80", "http://example.com:99999/x",
-              "example.com", 80, "/x");
 
     {
         char host[URL_PART_MAX];
@@ -201,6 +229,32 @@ int main(void)
         int port;
         int parse_succeeded = parse_url("", host, &port, path);
         printf("%s: empty url is rejected\n", parse_succeeded == 0 ? "PASS" : "FAIL");
+        if (parse_succeeded != 0)
+        {
+            failures++;
+        }
+    }
+    {
+        char host[URL_PART_MAX];
+        char path[URL_PART_MAX];
+        int port;
+        int parse_succeeded = parse_url("ftp://example.com/file",
+                        host, &port, path);
+        printf("%s: unsupported scheme is rejected\n",
+               parse_succeeded == 0 ? "PASS" : "FAIL");
+        if (parse_succeeded != 0)
+        {
+            failures++;
+        }
+    }
+    {
+        char host[URL_PART_MAX];
+        char path[URL_PART_MAX];
+        int port;
+        int parse_succeeded = parse_url("https://example.com/file",
+                        host, &port, path);
+        printf("%s: HTTPS is rejected as unsupported\n",
+               parse_succeeded == 0 ? "PASS" : "FAIL");
         if (parse_succeeded != 0)
         {
             failures++;

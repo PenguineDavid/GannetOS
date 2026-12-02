@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 
-#include "kernel/arch/x86/gdt.h"
-#include "kernel/arch/x86/idt.h"
+#include "arch/gdt.h"
+#include "arch/idt.h"
 #include "kernel/proc/syscall.h"
 #include "kernel/drivers/pic/pic.h"
 #include "kernel/drivers/keyboard/keyboard.h"
@@ -17,7 +17,7 @@
 #include "kernel/proc/task.h"
 #include "kernel/drivers/pit/pit.h"
 #include "kernel/ui/window.h"
-#include "kernel/arch/x86/paging.h"
+#include "arch/paging.h"
 #include "kernel/drivers/rtl8139/rtl8139.h"
 #include "kernel/drivers/net/net.h"
 #include "kernel/drivers/net/internet_layer/ipv4.h"
@@ -67,6 +67,8 @@ void kernel_main(void) {
     fb_init();
     terminal_init();        // no arguments
 
+    terminal_update();
+
     /* Needs idt_init()/pic_remap() (installs its own IRQ gate and
        unmasks the right PIC line) already done above, and terminal_init
        just above THIS for its own "found the card" diagnostic. Doesn't
@@ -102,14 +104,14 @@ void kernel_main(void) {
        linker's own start/end symbols rather than guessed sizes - each
        section's real size depends on exactly what got linked into it,
        which a hardcoded byte count would silently drift out of sync
-       with the moment anything in kernel/user_trampolines.c or
+       with the moment anything in kernel/proc/user_trampolines.c or
        loader.c's app_stack/argv area changes size. */
     extern uint8_t __appbuf_start, __appbuf_end;
     extern uint8_t __appstack_start, __appstack_end;
     extern uint8_t __usertramp_start, __usertramp_end;
-    paging_mark_kernel_region_user((uint32_t)&__appbuf_start, (uint32_t)(&__appbuf_end - &__appbuf_start));
-    paging_mark_kernel_region_user((uint32_t)&__appstack_start, (uint32_t)(&__appstack_end - &__appstack_start));
-    paging_mark_kernel_region_user((uint32_t)&__usertramp_start, (uint32_t)(&__usertramp_end - &__usertramp_start));
+    paging_mark_kernel_region_user((uintptr_t)&__appbuf_start, (uintptr_t)(&__appbuf_end - &__appbuf_start));
+    paging_mark_kernel_region_user((uintptr_t)&__appstack_start, (uintptr_t)(&__appstack_end - &__appstack_start));
+    paging_mark_kernel_region_user((uintptr_t)&__usertramp_start, (uintptr_t)(&__usertramp_end - &__usertramp_start));
 
     /* Must run after paging_init() (needs a real CR3 to give the new
        TSS) and before task_init()'s guard pages could ever actually be

@@ -34,6 +34,13 @@
 #define TERMINAL_ATTR(fg, bg) ((uint32_t)(fg))
 
 void terminal_init(void);
+// Optional: called with every character passed to terminal_putchar(), e.g. to
+// copy terminal output to a serial port. NULL (the default) does nothing.
+extern void (*terminal_mirror)(char c);
+
+// The character currently shown at (x, y), or a space if out of range.
+char terminal_get_char(uint8_t x, uint8_t y);
+
 void terminal_putchar(char c, uint32_t attr);
 void terminal_puts(const char *s, uint32_t attr);
 void terminal_clear(void);

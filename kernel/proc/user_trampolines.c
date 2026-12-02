@@ -12,7 +12,7 @@
    whether it happens to execute at CPL0 or CPL3 - `int $0x80` works
    from either - so there is no ring3-specific logic to get wrong here,
    just argument marshalling from cdecl into the syscall register ABI
-   (see kernel/syscall.h).
+   (see kernel/proc/syscall.h).
 
    This is the ring3 app's ENTIRE view of the kernel: it never sees a
    real kernel function pointer, only these stubs - see loader.c's
@@ -27,34 +27,34 @@
 
 USERTRAMP static void t_puts(const char *s)
 {
-    asm volatile("int $0x80" : : "a"((uint32_t)SYS_PUTS), "b"((uint32_t)s) : "memory");
+    asm volatile("int $0x80" : : "a"((uint32_t)(uintptr_t)SYS_PUTS), "b"((uint32_t)(uintptr_t)s) : "memory");
 }
 
 USERTRAMP static void t_putchar(char c)
 {
-    asm volatile("int $0x80" : : "a"((uint32_t)SYS_PUTCHAR), "b"((uint32_t)(uint8_t)c) : "memory");
+    asm volatile("int $0x80" : : "a"((uint32_t)(uintptr_t)SYS_PUTCHAR), "b"((uint32_t)(uintptr_t)(uint8_t)c) : "memory");
 }
 
 USERTRAMP static void t_puts_col(const char *s, uint32_t attr)
 {
-    asm volatile("int $0x80" : : "a"((uint32_t)SYS_PUTS_COL), "b"((uint32_t)s), "c"(attr) : "memory");
+    asm volatile("int $0x80" : : "a"((uint32_t)(uintptr_t)SYS_PUTS_COL), "b"((uint32_t)(uintptr_t)s), "c"(attr) : "memory");
 }
 
 USERTRAMP static int t_getchar(void)
 {
     uint32_t rc;
-    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)SYS_GETCHAR) : "memory");
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_GETCHAR) : "memory");
     return (int)rc;
 }
 
 USERTRAMP static void t_task_yield(void)
 {
-    asm volatile("int $0x80" : : "a"((uint32_t)SYS_TASK_YIELD) : "memory");
+    asm volatile("int $0x80" : : "a"((uint32_t)(uintptr_t)SYS_TASK_YIELD) : "memory");
 }
 
 USERTRAMP static void t_exit_task(void)
 {
-    asm volatile("int $0x80" : : "a"((uint32_t)SYS_EXIT_TASK) : "memory");
+    asm volatile("int $0x80" : : "a"((uint32_t)(uintptr_t)SYS_EXIT_TASK) : "memory");
     for (;;)
     {
     } /* SYS_EXIT_TASK never returns; this is unreachable */
@@ -63,12 +63,12 @@ USERTRAMP static void t_exit_task(void)
 USERTRAMP static pid_t t_spawn_task(void (*entry)(void *arg), void *arg)
 {
     uint32_t rc;
-    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)SYS_SPAWN_TASK), "b"((uint32_t)entry), "c"((uint32_t)arg) : "memory");
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_SPAWN_TASK), "b"((uint32_t)(uintptr_t)entry), "c"((uint32_t)(uintptr_t)arg) : "memory");
     return (pid_t)rc;
 }
 
 /* ------------------------------------------------------------------ */
-/* Filesystem/misc trampolines. Real syscalls now (kernel/syscall.c),   */
+/* Filesystem/misc trampolines. Real syscalls now (kernel/proc/syscall.c), */
 /* not stubs - each one just marshals cdecl args into the register ABI  */
 /* and traps, same shape as the six above. */
 /* ------------------------------------------------------------------ */
@@ -76,106 +76,106 @@ USERTRAMP static pid_t t_spawn_task(void (*entry)(void *arg), void *arg)
 USERTRAMP static int t_fs_open(const char *path, int create)
 {
     uint32_t rc;
-    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)SYS_FS_OPEN), "b"((uint32_t)path), "c"((uint32_t)create) : "memory");
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_FS_OPEN), "b"((uint32_t)(uintptr_t)path), "c"((uint32_t)(uintptr_t)create) : "memory");
     return (int)rc;
 }
 
 USERTRAMP static ssize_t t_fs_read(int fd, void *buf, uint32_t len)
 {
     uint32_t rc;
-    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)SYS_FS_READ), "b"((uint32_t)fd), "c"((uint32_t)buf), "d"(len) : "memory");
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_FS_READ), "b"((uint32_t)(uintptr_t)fd), "c"((uint32_t)(uintptr_t)buf), "d"(len) : "memory");
     return (ssize_t)rc;
 }
 
 USERTRAMP static ssize_t t_fs_write(int fd, const void *buf, uint32_t len)
 {
     uint32_t rc;
-    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)SYS_FS_WRITE), "b"((uint32_t)fd), "c"((uint32_t)buf), "d"(len) : "memory");
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_FS_WRITE), "b"((uint32_t)(uintptr_t)fd), "c"((uint32_t)(uintptr_t)buf), "d"(len) : "memory");
     return (ssize_t)rc;
 }
 
 USERTRAMP static void t_fs_close(int fd)
 {
-    asm volatile("int $0x80" : : "a"((uint32_t)SYS_FS_CLOSE), "b"((uint32_t)fd) : "memory");
+    asm volatile("int $0x80" : : "a"((uint32_t)(uintptr_t)SYS_FS_CLOSE), "b"((uint32_t)(uintptr_t)fd) : "memory");
 }
 
 USERTRAMP static int t_fs_stat(int idx, char *name, uint32_t *size, uint8_t *type)
 {
     uint32_t rc;
-    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)SYS_FS_STAT), "b"((uint32_t)idx), "c"((uint32_t)name), "d"((uint32_t)size), "S"((uint32_t)type) : "memory");
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_FS_STAT), "b"((uint32_t)(uintptr_t)idx), "c"((uint32_t)(uintptr_t)name), "d"((uint32_t)(uintptr_t)size), "S"((uint32_t)(uintptr_t)type) : "memory");
     return (int)rc;
 }
 
 USERTRAMP static int t_fs_inode_count(void)
 {
     uint32_t rc;
-    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)SYS_FS_INODE_COUNT) : "memory");
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_FS_INODE_COUNT) : "memory");
     return (int)rc;
 }
 
 USERTRAMP static void t_fs_get_parent(const char *path, char *parent)
 {
-    asm volatile("int $0x80" : : "a"((uint32_t)SYS_FS_GET_PARENT), "b"((uint32_t)path), "c"((uint32_t)parent) : "memory");
+    asm volatile("int $0x80" : : "a"((uint32_t)(uintptr_t)SYS_FS_GET_PARENT), "b"((uint32_t)(uintptr_t)path), "c"((uint32_t)(uintptr_t)parent) : "memory");
 }
 
 USERTRAMP static int t_fs_delete(const char *path)
 {
     uint32_t rc;
-    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)SYS_FS_DELETE), "b"((uint32_t)path) : "memory");
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_FS_DELETE), "b"((uint32_t)(uintptr_t)path) : "memory");
     return (int)rc;
 }
 
 USERTRAMP static int t_fs_mkdir(const char *path)
 {
     uint32_t rc;
-    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)SYS_FS_MKDIR), "b"((uint32_t)path) : "memory");
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_FS_MKDIR), "b"((uint32_t)(uintptr_t)path) : "memory");
     return (int)rc;
 }
 
 USERTRAMP static int t_fs_rmdir(const char *path)
 {
     uint32_t rc;
-    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)SYS_FS_RMDIR), "b"((uint32_t)path) : "memory");
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_FS_RMDIR), "b"((uint32_t)(uintptr_t)path) : "memory");
     return (int)rc;
 }
 
 USERTRAMP static int t_fs_rrmdr(const char *path)
 {
     uint32_t rc;
-    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)SYS_FS_RRMDR), "b"((uint32_t)path) : "memory");
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_FS_RRMDR), "b"((uint32_t)(uintptr_t)path) : "memory");
     return (int)rc;
 }
 
 USERTRAMP static int t_fs_isdir(const char *path)
 {
     uint32_t rc;
-    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)SYS_FS_ISDIR), "b"((uint32_t)path) : "memory");
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_FS_ISDIR), "b"((uint32_t)(uintptr_t)path) : "memory");
     return (int)rc;
 }
 
 USERTRAMP static int t_read_line(char *buf, int maxlen)
 {
     uint32_t rc;
-    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)SYS_READ_LINE), "b"((uint32_t)buf), "c"((uint32_t)maxlen) : "memory");
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_READ_LINE), "b"((uint32_t)(uintptr_t)buf), "c"((uint32_t)(uintptr_t)maxlen) : "memory");
     return (int)rc;
 }
 
 USERTRAMP static void t_get_time(char *buf)
 {
-    asm volatile("int $0x80" : : "a"((uint32_t)SYS_GET_TIME), "b"((uint32_t)buf) : "memory");
+    asm volatile("int $0x80" : : "a"((uint32_t)(uintptr_t)SYS_GET_TIME), "b"((uint32_t)(uintptr_t)buf) : "memory");
 }
 
 USERTRAMP static int t_has_stdin(void)
 {
     uint32_t rc;
-    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)SYS_HAS_STDIN) : "memory");
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_HAS_STDIN) : "memory");
     return (int)rc;
 }
 
 USERTRAMP static int t_read_stdin(char *buf, int maxlen)
 {
     uint32_t rc;
-    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)SYS_READ_STDIN), "b"((uint32_t)buf), "c"((uint32_t)maxlen) : "memory");
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_READ_STDIN), "b"((uint32_t)(uintptr_t)buf), "c"((uint32_t)(uintptr_t)maxlen) : "memory");
     return (int)rc;
 }
 
@@ -186,14 +186,14 @@ USERTRAMP static int t_read_stdin(char *buf, int maxlen)
 USERTRAMP static int t_dns_resolve(const char *hostname, uint32_t *ip_out)
 {
     uint32_t rc;
-    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)SYS_DNS_RESOLVE), "b"((uint32_t)hostname), "c"((uint32_t)ip_out) : "memory");
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_DNS_RESOLVE), "b"((uint32_t)(uintptr_t)hostname), "c"((uint32_t)(uintptr_t)ip_out) : "memory");
     return (int)rc;
 }
 
 USERTRAMP static int t_icmp_ping(uint32_t dest_ip, uint16_t seq, uint32_t *rtt_ticks_out)
 {
     uint32_t rc;
-    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)SYS_ICMP_PING), "b"(dest_ip), "c"((uint32_t)seq), "d"((uint32_t)rtt_ticks_out) : "memory");
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_ICMP_PING), "b"(dest_ip), "c"((uint32_t)(uintptr_t)seq), "d"((uint32_t)(uintptr_t)rtt_ticks_out) : "memory");
     return (int)rc;
 }
 
@@ -201,20 +201,61 @@ USERTRAMP static int t_http_get(const char *host, uint16_t port, const char *pat
                                  char *body_buf, uint32_t body_buf_len)
 {
     uint32_t rc;
-    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)SYS_HTTP_GET), "b"((uint32_t)host),
-                 "c"((uint32_t)port), "d"((uint32_t)path), "S"((uint32_t)body_buf),
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_HTTP_GET), "b"((uint32_t)(uintptr_t)host),
+                 "c"((uint32_t)(uintptr_t)port), "d"((uint32_t)(uintptr_t)path), "S"((uint32_t)(uintptr_t)body_buf),
                  "D"(body_buf_len) : "memory");
     return (int)rc;
 }
 
-/* The api struct itself is DATA a ring3 app reads (api->puts, etc.), not
-   code it fetches - still needs PAGE_USER (data reads are gated by the
-   same U/S bit as instruction fetches), so it lives in .usertramp too,
-   right alongside the code above. loader.c hands out &g_ring3_api to
-   every ring3 app instead of &g_api (which still points at the real,
-   privileged kernel functions and must never be handed to ring3 code -
-   see task_create_app_ring3's own comment on why). */
-__attribute__((section(".usertramp.data"))) app_api_t g_ring3_api = {
+USERTRAMP static int t_tcp_connect(uint32_t remote_ip, uint16_t remote_port)
+{
+    uint32_t rc;
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_TCP_CONNECT), "b"(remote_ip),
+                 "c"((uint32_t)(uintptr_t)remote_port) : "memory");
+    return (int)rc;
+}
+
+USERTRAMP static int t_tcp_send(int handle, const void *data, uint16_t len)
+{
+    uint32_t rc;
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_TCP_SEND), "b"((uint32_t)(uintptr_t)handle),
+                 "c"((uint32_t)(uintptr_t)data), "d"((uint32_t)(uintptr_t)len) : "memory");
+    return (int)rc;
+}
+
+USERTRAMP static uint16_t t_tcp_recv(int handle, void *buf, uint16_t buf_len)
+{
+    uint32_t rc;
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_TCP_RECV), "b"((uint32_t)(uintptr_t)handle),
+                 "c"((uint32_t)(uintptr_t)buf), "d"((uint32_t)(uintptr_t)buf_len) : "memory");
+    return (uint16_t)rc;
+}
+
+USERTRAMP static void t_tcp_close(int handle)
+{
+    uint32_t rc;
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_TCP_CLOSE), "b"((uint32_t)(uintptr_t)handle) : "memory");
+    (void)rc;
+}
+
+USERTRAMP static app_tcp_state_t t_tcp_state(int handle)
+{
+    uint32_t rc;
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_TCP_STATE), "b"((uint32_t)(uintptr_t)handle) : "memory");
+    return (app_tcp_state_t)rc;
+}
+
+USERTRAMP static int t_ssh_probe(uint32_t remote_ip, uint16_t port, app_ssh_probe_result_t *out)
+{
+    uint32_t rc;
+    asm volatile("int $0x80" : "=a"(rc) : "a"((uint32_t)(uintptr_t)SYS_SSH_PROBE), "b"(remote_ip),
+                 "c"((uint32_t)(uintptr_t)port), "d"((uint32_t)(uintptr_t)out) : "memory");
+    return (int)rc;
+}
+
+/* This table and its function pointers are in the ring3-readable
+   trampoline region; its entries are syscall stubs, not kernel APIs. */
+app_api_t g_ring3_api __attribute__((section(".usertramp.data"))) = {
     .puts = t_puts,
     .putchar = t_putchar,
     .puts_col = t_puts_col,
@@ -247,4 +288,10 @@ __attribute__((section(".usertramp.data"))) app_api_t g_ring3_api = {
     .dns_resolve = t_dns_resolve,
     .icmp_ping = t_icmp_ping,
     .http_get = t_http_get,
+    .tcp_connect = t_tcp_connect,
+    .tcp_send = t_tcp_send,
+    .tcp_recv = t_tcp_recv,
+    .tcp_close = t_tcp_close,
+    .tcp_state = t_tcp_state,
+    .ssh_probe = t_ssh_probe,
 };

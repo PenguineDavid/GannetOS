@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 
-/* Host-testable check of kernel/syscall.c's dispatch table logic: given
+/* Host-testable check of kernel/proc/syscall.c's dispatch table logic: given
    a syscall number and 5 args, does it call the right handler with the
    right args, and does it reject an out-of-range number instead of
    reading past the table? This reimplements the table-lookup shape of

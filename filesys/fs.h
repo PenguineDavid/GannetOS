@@ -9,10 +9,23 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-#define FS_SUPER_SECTOR 256
-#define FS_INODE_START 257
+/* ON-DISK LAYOUT CONSTANTS: this header is the source of truth, but the
+   layout is duplicated by hand in several places that cannot include it, and
+   all of them must change together with it:
+     filesys/fs.c                    FS_TOTAL_SECTORS (the image size in sectors)
+     tools/fswrite.c                 every constant below, plus IMAGE_SECTORS
+     tools/fmtcheck.c                FS_SUPER_SECTOR and FS_MAGIC only
+     kernel/arch/aarch64/ramdisk.c   RAMDISK_SECTORS (must be >= FS_TOTAL_SECTORS)
+     Makefile                        the image size (8192 sectors, 4194304 bytes)
+     boot/arch/<arch>/boot.asm       SECTORS_TO_LOAD, which must stop before
+                                     FS_SUPER_SECTOR (hosttest/test_boot_sector_budget.c
+                                     checks this one)
+   fswrite.c and fmtcheck.c each keep their own copy of FS_SUPER_SECTOR, and
+   they drifted out of sync with this header once already. */
+#define FS_SUPER_SECTOR 512
+#define FS_INODE_START 513
 #define FS_INODE_SECTORS 171
-#define FS_DATA_START 428
+#define FS_DATA_START 684
 #define FS_MAX_INODES 512
 #define FS_MAGIC 0x504E4753u /* "PNGS" */
 

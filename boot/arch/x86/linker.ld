@@ -10,7 +10,7 @@ SECTIONS
 
     .text : {
         *(.text.kentry)
-        build/kernel/kernel.o(.text*)
+        build/x86/kernel/kernel.o(.text*)
         *(.text*)
     }
 
@@ -22,13 +22,12 @@ SECTIONS
         *(.data*)
     }
 
-    /* Kernel-authored code AND data that ring3 app code must be able to
-       fetch/read/write directly by a plain `call`/load/store - not via
-       int 0x80. This holds: the syscall trampoline stubs (kernel/
-       user_trampolines.c), the api struct they populate, and the crt0
-       landing pad app_entry_trampoline iret's into (isr_wrappers.s). It
-       gets PAGE_USER set on it once, at boot (see
-       paging_mark_kernel_region_user in kernel.c) - everything else in
+    /* Kernel-authored code that ring3 app code must be able to fetch or
+       call directly - not via int 0x80. This holds: the syscall
+       trampoline stubs and API table (kernel/proc/user_trampolines.c) and the
+       crt0 landing pad app_entry_trampoline iret's into
+       (isr_wrappers.S). This section gets PAGE_USER set once at boot (see
+       paging_mark_kernel_region_user in kernel.c); everything else in
        this image stays supervisor-only.
        Placed here, before .bss, deliberately: .bss is NOBITS (no real
        file content, however large it is in memory - the page-table pool
@@ -44,12 +43,27 @@ SECTIONS
         __usertramp_end = .;
     }
 
+    /* Keep writable kernel globals in conventional RAM. The kernel's
+       growing .bss previously crossed 0xA0000, the VGA/legacy-memory
+       aperture, so globals placed there (including fb_info) were not
+       reliably backed by ordinary RAM. */
+    . = MAX(., 0x100000);
     .bss : ALIGN(4) {
         __bss_start = .;
         *(.bss*)
         *(COMMON)
         __bss_end = .;
     }
+    ASSERT(__bss_end <= 0x200000, "kernel .bss overlaps the fixed app buffer")
+
+    /* kernel.bin (everything up to the end of .usertramp, since .bss is
+       NOBITS) is read by boot/arch/x86/boot.asm at 0x8000 and must fit in the
+       511 sectors between the boot sector and FS_SUPER_SECTOR (512). If
+       this fires, the image would either be truncated at load time or
+       overlap the filesystem - the kernel needs a new layout (move the
+       FS start, or load via a bigger budget), not a bigger number here. */
+    ASSERT(__usertramp_end <= 0x8000 + 511 * 512,
+           "kernel.bin exceeds the 511-sector boot budget (boot.asm / fs.h)")
 
     /* App execution buffer -- placed at fixed address 2MB.
        Apps are linked at this address so absolute refs work. This

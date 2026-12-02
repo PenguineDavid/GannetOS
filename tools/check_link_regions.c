@@ -4,10 +4,10 @@
  */
 
 /*
- * Reads `nm build/kernel.elf`'s output - either from a file given as
+ * Reads `nm build/<arch>/kernel.elf`'s output - either from a file given as
  * argv[1], or from stdin if no argument is given - and checks that a
- * fixed set of start/end symbol pairs - linker.ld regions kernel/arch/
- * x86/paging.c's user_range_ok()/user_str_ok() depend on being real,
+ * fixed set of start/end symbol pairs - boot/arch/<arch>/linker.ld regions
+ * kernel/proc/syscall.c's user_range_ok()/user_str_ok() depend on being real,
  * non-empty ranges - actually span more than zero bytes.
  *
  * Takes a FILE rather than reading `nm`'s output through a pipe because
@@ -28,7 +28,7 @@
  * app passed to a syscall) as out of range, and silently no-op'd those
  * syscalls instead of performing them - apps kept running, so nothing
  * crashed; they just got back garbage or unchanged buffers from `ls`,
- * `cat`, `fs_get_parent`, `echo`'s arithmetic, and anything else whose
+ * `read`, `fs_get_parent`, `echo`'s arithmetic, and anything else whose
  * real arguments happened to live on the stack. That combination -
  * runs fine, silently wrong results, only for stack-based arguments -
  * is exactly the kind of thing that's fast to reproduce but slow to
@@ -54,6 +54,28 @@ typedef struct
 static symbol_t symbols[MAX_SYMBOLS];
 static int symbol_count;
 
+/* {start symbol, end symbol, human label} - every fixed-vaddr region
+   this project's own code depends on actually being wider than zero
+   bytes. Add to this list if a future region gets the same treatment
+   (a fixed link address whose content moved from "a real static array"
+   to "reserved space backed some other way at runtime"). */
+static const char *regions[][3] = {
+    {"__appbuf_start", "__appbuf_end", "app exec buffer (.appbuf)"},
+    {"__appstack_start", "__appstack_end", "app stack (.appstack)"},
+    {"__usertramp_start", "__usertramp_end", "syscall trampolines (.usertramp)"},
+};
+#define REGION_COUNT (int)(sizeof(regions) / sizeof(regions[0]))
+
+static int is_tracked_symbol(const char *name)
+{
+    for (int i = 0; i < REGION_COUNT; i++)
+    {
+        if (strcmp(regions[i][0], name) == 0 || strcmp(regions[i][1], name) == 0)
+            return 1;
+    }
+    return 0;
+}
+
 static int find_symbol(const char *name, unsigned long *out_addr)
 {
     for (int i = 0; i < symbol_count; i++)
@@ -66,18 +88,6 @@ static int find_symbol(const char *name, unsigned long *out_addr)
     }
     return 0;
 }
-
-/* {start symbol, end symbol, human label} - every fixed-vaddr region
-   this project's own code depends on actually being wider than zero
-   bytes. Add to this list if a future region gets the same treatment
-   (a fixed link address whose content moved from "a real static array"
-   to "reserved space backed some other way at runtime"). */
-static const char *regions[][3] = {
-    {"__appbuf_start", "__appbuf_end", "app exec buffer (.appbuf)"},
-    {"__appstack_start", "__appstack_end", "app stack (.appstack)"},
-    {"__usertramp_start", "__usertramp_end", "syscall trampolines (.usertramp)"},
-};
-#define REGION_COUNT (int)(sizeof(regions) / sizeof(regions[0]))
 
 int main(int argc, char **argv)
 {
@@ -99,7 +109,7 @@ int main(int argc, char **argv)
         char type;
         char name[NAME_MAX];
         /* nm's normal format: "<hex address> <type char> <name>" */
-        if (sscanf(line, "%lx %c %63s", &addr, &type, name) == 3)
+        if (sscanf(line, "%lx %c %63s", &addr, &type, name) == 3 && is_tracked_symbol(name))
         {
             if (symbol_count < MAX_SYMBOLS)
             {

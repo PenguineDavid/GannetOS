@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 
-#include "kernel/arch/x86/gdt.h"
-#include "kernel/arch/x86/idt.h"
+#include "arch/gdt.h"
+#include "arch/idt.h"
 
 #define GDT_ENTRIES 7
 
@@ -24,7 +24,7 @@ static uint8_t df_stack[4096] __attribute__((aligned(16)));
 
 extern void df_fault_handler(void); // kernel/paging.c
 
-/* Implemented in shell/isr_wrappers.s.
+/* Implemented in shell/arch/x86/isr_wrappers.S.
    gdt_flush(ptr): LGDTs from *ptr, reloads DS/ES/FS/GS/SS with the kernel
    data selector, then far-jumps to reload CS with the kernel code
    selector (a plain mov can't reload CS - only a far jump/call/iret can,
@@ -109,7 +109,7 @@ void gdt_init(void)
     tss_flush();
 }
 
-void tss_set_kernel_stack(uint32_t esp0)
+void tss_set_kernel_stack(uintptr_t esp0)
 {
     tss.esp0 = esp0;
 }
@@ -138,7 +138,7 @@ static void write_df_tss(int num, uint32_t kernel_cr3)
     df_tss.iomap_base = (uint16_t)sizeof(df_tss);
 }
 
-void df_handler_init(uint32_t kernel_cr3)
+void df_handler_init(uintptr_t kernel_cr3)
 {
     write_df_tss(6, kernel_cr3);
 

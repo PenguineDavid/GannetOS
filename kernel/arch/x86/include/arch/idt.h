@@ -26,7 +26,7 @@ struct idt_ptr
 } __attribute__((packed));
 
 // Set an entry in the IDT
-void idt_set_gate(uint8_t num, uint32_t base, uint16_t selector, uint8_t flags);
+void idt_set_gate(uint8_t num, uintptr_t base, uint16_t selector, uint8_t flags);
 
 // Called once to install the IDT and load it with LIDT
 void idt_init();

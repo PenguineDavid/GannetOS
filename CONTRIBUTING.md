@@ -4,7 +4,7 @@ Thanks for your interest in GannetOS! This document explains how to contribute a
 
 ## The Vision
 
-GannetOS is a hobby OS inspired by Linux's design philosophy but built to deliberately improve upon it. The idea is not trying to clone Linux - it's to learn from it and build a cleaner, more intentional foundation. The goal is a real, stable, open-source OS that prioritizes:
+GannetOS is a hobby OS inspired by Linux's design philosophy but built to deliberately improve upon it. The idea is not trying to clone Linux, it's to learn from it and build a cleaner, more intentional foundation. The goal is a real, stable, open-source OS that prioritizes:
 
 - **Clean fundamentals** instead of premature features
 - **Process isolation and memory safety** as core properties
@@ -13,7 +13,7 @@ GannetOS is a hobby OS inspired by Linux's design philosophy but built to delibe
 
 ## Current Status
 
-**GannetOS is in early stabilization phase.** If you give a random PR to add some cool feature I probably won't merge it. If you give me a way to optimize the internal memory logic or fix a paging bug, that I will accept after a quick review. Don't expect the review to be that fast though, my timezone is ASET.
+**GannetOS is in early stabilization phase.** If you give a random PR to add some cool feature I probably won't merge it, or atleast not for now. If you give me a way to optimize the internal memory logic or fix a paging bug, that I will accept after a quick review. Don't expect the review to be that fast though, my timezone is AEST.
 
 This means:
 - Contributing to priority items below is very welcome
@@ -25,13 +25,11 @@ This means:
 
 Prioritized by impact:
 
-1. **Virtual memory & paging** - page tables, user/kernel split, page fault handling (this will actually hopefully be gone by the time I make this repo public but if you're seeing this I didn't finish it).
-2. **Process isolation** - task-local address spaces, cleanup on exit
-3. **Context switch robustness** - register preservation, interrupt safety during switches
-4. **Error handling** - crash recovery, process cleanup, pipe/file handle cleanup
-5. **Filesystem stability** - path normalization edge cases, symlink handling
-6. **Documentation** - architecture docs, code comments, design explanations
-7. **Tests** - stress tests, edge case coverage, crash recovery verification
+1. **Filesystem stability** - path normalization edge cases, symlink handling
+2. **Error handling** - crash recovery, process cleanup, pipe/file handle cleanup
+3. **Documentation** - architecture docs, code comments, design explanations
+4. **Context switch robustness** - register preservation, interrupt safety during switches
+5. **Tests** - stress tests, edge case coverage, crash recovery verification
 
 ## How to Contribute
 
@@ -44,7 +42,7 @@ Prioritized by impact:
 ### Code style
 
 - Follow the existing C conventions in the codebase
-- Comments should explain *why*, not just *what* and mark them with the date and your name (e.g. // TODO: make the code better - David 31/08/2026)
+- Comments should explain *why*, not just *what* and mark them with the date and your name (e.g. // TODO: make this code better because as usual I wrote it terribly the first time - David 31/08/2026)
 - Keep kernel code focused and tight - every line of kernel code matters
 - Use meaningful variable names; avoid excessive macros
 
@@ -64,6 +62,7 @@ Prioritized by impact:
 ### Testing
 
 - Test your changes in QEMU
+- Run `make hosttests`, and run the `tests` app inside the OS on every architecture you can build
 - For kernel changes, verify the build succeeds and the OS still boots
 - Add a comment in your PR describing how you tested it
 
@@ -72,7 +71,7 @@ Prioritized by impact:
 1. Fork and create a feature branch: `git checkout -b feature/your-feature`
 2. Make your changes
 3. Test in QEMU (see [Makefile](Makefile) for build targets)
-4. Push to your fork and open a PR against `main`
+4. Push to your fork and open a PR against `master`
 5. Include:
    - What problem you're solving
    - How you tested it

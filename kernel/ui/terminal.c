@@ -26,8 +26,14 @@ void terminal_init(void)
     terminal_dirty = 1;
 }
 
+void (*terminal_mirror)(char c) = 0;
+
 void terminal_putchar(char c, uint32_t attr)
 {
+    if (terminal_mirror)
+    {
+        terminal_mirror(c);
+    }
     if (c == '\n')
     {
         cursor_x = 0;
@@ -82,6 +88,15 @@ void terminal_putchar(char c, uint32_t attr)
         cursor_y = TERMINAL_ROWS - 1;
     }
     terminal_dirty = 1;
+}
+
+char terminal_get_char(uint8_t x, uint8_t y)
+{
+    if (x >= TERMINAL_COLS || y >= TERMINAL_ROWS)
+    {
+        return ' ';
+    }
+    return term_buf[y * TERMINAL_COLS + x];
 }
 
 void terminal_puts(const char *s, uint32_t attr)

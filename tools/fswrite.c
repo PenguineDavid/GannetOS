@@ -9,22 +9,22 @@
  *
  * Usage: fswrite os.img /bin/name file.elf
  *
- * All constants are derived from the same layout as fs.h.  Previously
- * they were hardcoded independently and drifted out of sync whenever
- * fs.h changed.  Now the struct and constants are defined once here and
- * must be kept in step with fs.h manually -- but since fswrite.c is a
- * host tool compiled separately we can't #include the cross-compiled
- * kernel header directly.
+ * This tool cannot #include the cross-compiled kernel header filesys/fs.h,
+ * so it keeps its OWN copy of the on-disk layout constants below, and
+ * tools/fmtcheck.c keeps another copy of FS_SUPER_SECTOR and FS_MAGIC. All
+ * three must be kept in step with fs.h by hand; the full list of places that
+ * duplicate the layout is at the top of filesys/fs.h. The copies drifted out
+ * of sync once already.
  *
  * Key layout (must match fs.h exactly):
  *   struct fs_inode  = 144 bytes  (name[128] + size + start + count + type + pad[3])
  *   INODES_PER_SECTOR = 512 / 144 = 3
- *   FS_SUPER_SECTOR   = 256
- *   FS_INODE_START    = 257
+ *   FS_SUPER_SECTOR   = 512
+ *   FS_INODE_START    = 513
  *   FS_INODE_SECTORS  = 171   (ceil(512 inodes / 3 per sector))
- *   FS_DATA_START     = 257 + 171 = 428
+ *   FS_DATA_START     = 513 + 171 = 684
  *   FS_MAX_INODES     = 512
- *   IMAGE_SECTORS     = 2880
+ *   IMAGE_SECTORS     = 8192  (4 MiB, must equal FS_TOTAL_SECTORS in fs.c)
  */
 #include <stdio.h>
 #include <stdint.h>
@@ -34,10 +34,10 @@
 
 /* ---- must match fs.h ---- */
 #define FS_NAME_MAX 128
-#define FS_SUPER_SECTOR 256
-#define FS_INODE_START 257
+#define FS_SUPER_SECTOR 512
+#define FS_INODE_START 513
 #define FS_INODE_SECTORS 171
-#define FS_DATA_START 428
+#define FS_DATA_START 684
 #define FS_MAX_INODES 512
 #define FS_MAGIC 0x504E4753u
 #define SECTOR_SIZE 512

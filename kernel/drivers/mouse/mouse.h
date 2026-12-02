@@ -11,7 +11,7 @@
    Must be called after idt_init/pic_remap. */
 void mouse_init(void);
 
-/* Called from the IRQ12 ISR (see shell/isr_wrappers.s). Reads one byte
+/* Called from the IRQ12 ISR (see shell/arch/<arch>/isr_wrappers.S). Reads one byte
    from the controller and accumulates it into a 3-byte packet (4 bytes
    if wheel reporting was negotiated in mouse_init()), resyncing on any
    byte that doesn't look like packet start.

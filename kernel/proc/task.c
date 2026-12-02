@@ -4,12 +4,13 @@
  */
 
 #include "kernel/proc/task.h"
-#include "kernel/arch/x86/paging.h"
-#include "kernel/arch/x86/gdt.h"
+#include "arch/paging.h"
+#include "arch/gdt.h"
+#include "arch/context.h"
 #include "kernel/proc/loader.h"
 #include <stdint.h>
 
-/* Implemented in shell/isr_wrappers.s.
+/* Implemented in shell/arch/<arch>/isr_wrappers.S.
    task_switch_asm(old_esp_ptr, new_esp):
      - pushes ebp, ebx, esi, edi, eflags onto the CURRENT stack
      - stores the resulting esp into *old_esp_ptr
@@ -22,13 +23,48 @@
    task, task_create() fabricates a stack that makes it land in
    task_trampoline instead, which realigns the stack and calls the task's
    real entry point with its arg. */
-extern void task_switch_asm(uint32_t *old_esp_ptr, uint32_t new_esp);
+extern void task_switch_asm(uintptr_t *old_esp_ptr, uintptr_t new_esp);
 
-/* Also in isr_wrappers.s. Never called directly from C - only ever reached
+/* A brand-new task must not start with a zeroed FXSAVE image: FCW=0 and
+   MXCSR=0 would leave every x87/SSE exception unmasked. The template is a
+   snapshot of a freshly initialised FPU (FNINIT + default MXCSR). */
+static uint8_t fx_template[512] __attribute__((aligned(16)));
+static int fx_template_ready = 0;
+
+static void fx_init_task(task_t *t)
+{
+    if (!fx_template_ready)
+    {
+        /* Taking the snapshot needs FNINIT, which would wipe the FPU state of
+           whichever task is running right now. Preserve it, and keep
+           interrupts off so a timer tick can't switch tasks and save the
+           transient initialised state in its place. */
+        static uint8_t live[512] __attribute__((aligned(16)));
+        uintptr_t flags;
+        uint32_t default_mxcsr = 0x1F80;
+        asm volatile("pushf\n\tpop %0\n\tcli" : "=r"(flags) : : "memory");
+        asm volatile("fxsave %0" : "=m"(live));
+        asm volatile("fninit\n\tldmxcsr %1\n\tfxsave %0"
+                     : "=m"(fx_template)
+                     : "m"(default_mxcsr));
+        asm volatile("fxrstor %0" : : "m"(live));
+        asm volatile("push %0\n\tpopf" : : "r"(flags) : "memory", "cc");
+        fx_template_ready = 1;
+    }
+    for (int i = 0; i < 512; i++)
+    {
+        t->fx[i] = fx_template[i];
+    }
+}
+
+#define FX_SAVE(t) asm volatile("fxsave %0" : "=m"((t)->fx))
+#define FX_LOAD(t) asm volatile("fxrstor %0" : : "m"((t)->fx))
+
+/* Also in isr_wrappers.S. Never called directly from C - only ever reached
    by task_switch_asm's ret the first time a new task runs. */
 extern void task_trampoline(void);
 
-/* Also in isr_wrappers.s. Like task_trampoline, but for a ring3 task:
+/* Also in isr_wrappers.S. Like task_trampoline, but for a ring3 task:
    reads (entry, user_stack_top) off the fabricated stack the same way
    task_trampoline reads (entry, arg), then builds an iret frame and
    drops to CPL3 instead of just calling entry() at CPL0. Never returns
@@ -36,7 +72,7 @@ extern void task_trampoline(void);
    entirely at ring3 from that point on. */
 extern void ring3_entry_trampoline(void);
 
-/* Also in isr_wrappers.s. Like ring3_entry_trampoline, but for
+/* Also in isr_wrappers.S. Like ring3_entry_trampoline, but for
    task_create_ring3_child(): reads (entry, arg, user_stack_top) off the
    fabricated stack instead of just (entry, user_stack_top), and
    delivers arg to entry as a real cdecl call argument via
@@ -83,13 +119,14 @@ static void task_stacks_init_guards(void)
 {
     for (int i = 0; i < TASK_MAX_TASKS; i++)
     {
-        paging_unmap_page((uint32_t)task_stacks[i]);
+        paging_unmap_page((uintptr_t)task_stacks[i]);
     }
 }
 
 static int      current_task = -1;
 static pid_t    next_task_id = 0;
-static uint32_t current_cr3 = 0; // what's ACTUALLY loaded right now, to skip redundant reloads
+static uintptr_t current_cr3 = 0; // what's ACTUALLY loaded right now, to skip redundant reloads
+static volatile int cancel_requested = 0;
 
 void task_init(void)
 {
@@ -130,7 +167,7 @@ pid_t task_create(task_entry_t entry, void *arg, const char *name)
         return -1;
     }
 
-    uint32_t cr3 = paging_clone_kernel_directory();
+    uintptr_t cr3 = paging_clone_kernel_directory();
     if (cr3 == 0)
     {
         return -1; // directory pool exhausted
@@ -151,17 +188,18 @@ pid_t task_create(task_entry_t entry, void *arg, const char *name)
        explicitly realigns the stack to 16 bytes before calling entry(arg)
        - see the comment there for why that realignment is necessary
        rather than just relying on a fixed fabricated size. */
-    uint32_t *sp = (uint32_t *)stack_top;
-    *(--sp) = (uint32_t)arg;             // second "argument" to task_trampoline
-    *(--sp) = (uint32_t)entry;           // first "argument"
-    *(--sp) = (uint32_t)task_trampoline; // return address
-    *(--sp) = 0;                         // ebp
-    *(--sp) = 0;                         // ebx
-    *(--sp) = 0;                         // esi
-    *(--sp) = 0;                         // edi
+    uintptr_t *sp = (uintptr_t *)stack_top;
+    *(--sp) = (uintptr_t)arg;             // second "argument" to task_trampoline
+    *(--sp) = (uintptr_t)entry;           // first "argument"
+    *(--sp) = (uintptr_t)task_trampoline; // return address
+    for (int r = 0; r < ARCH_SWITCH_SAVED_REGS; r++)
+    {
+        *(--sp) = 0; // callee-saved registers task_switch_asm pops
+    }
     *(--sp) = 0x00000202;                // eflags: IF set, reserved bit 1 set
 
-    tasks[slot].esp = (uint32_t)sp;
+    tasks[slot].esp = (uintptr_t)sp;
+    fx_init_task(&tasks[slot]);
     tasks[slot].cr3 = cr3;
     tasks[slot].state = TASK_READY;
     tasks[slot].id = next_task_id++;
@@ -178,7 +216,7 @@ pid_t task_create(task_entry_t entry, void *arg, const char *name)
     return tasks[slot].id;
 }
 
-pid_t task_create_ring3(uint32_t entry, uint32_t user_stack_top, const char *name, uint32_t *out_private_frame)
+pid_t task_create_ring3(uintptr_t entry, uintptr_t user_stack_top, const char *name, uintptr_t *out_private_frame)
 {
     int slot = -1;
     for (int i = 0; i < TASK_MAX_TASKS; i++)
@@ -194,13 +232,13 @@ pid_t task_create_ring3(uint32_t entry, uint32_t user_stack_top, const char *nam
         return -1;
     }
 
-    uint32_t cr3 = paging_clone_kernel_directory();
+    uintptr_t cr3 = paging_clone_kernel_directory();
     if (cr3 == 0)
     {
         return -1;
     }
 
-    uint32_t private_frame = paging_map_private_page(cr3, TASK_PRIVATE_VADDR);
+    uintptr_t private_frame = paging_map_private_page(cr3, TASK_PRIVATE_VADDR);
     if (private_frame == 0)
     {
         return -1;
@@ -215,28 +253,29 @@ pid_t task_create_ring3(uint32_t entry, uint32_t user_stack_top, const char *nam
     /* Same fabricated-stack trick task_create uses, but landing in
        ring3_entry_trampoline instead of task_trampoline, and handing it
        (entry, user_stack_top) instead of (entry, arg) - see that
-       function's own comment in isr_wrappers.s for what it does with
+       function's own comment in isr_wrappers.S for what it does with
        them. This same task_stacks[slot] region then goes on to serve as
        this task's ONGOING kernel-side stack (see kernel_stack_top below)
        for every syscall/interrupt it takes once it's running at ring3 -
        by the time ring3_entry_trampoline's iret executes, nothing here
        is needed anymore, so reusing the space is safe. */
-    uint32_t *sp = (uint32_t *)stack_top;
+    uintptr_t *sp = (uintptr_t *)stack_top;
     *(--sp) = user_stack_top;
     *(--sp) = entry;
-    *(--sp) = (uint32_t)ring3_entry_trampoline;
-    *(--sp) = 0; // ebp
-    *(--sp) = 0; // ebx
-    *(--sp) = 0; // esi
-    *(--sp) = 0; // edi
+    *(--sp) = (uintptr_t)ring3_entry_trampoline;
+    for (int r = 0; r < ARCH_SWITCH_SAVED_REGS; r++)
+    {
+        *(--sp) = 0; // callee-saved registers task_switch_asm pops
+    }
     *(--sp) = 0x00000202;
 
-    tasks[slot].esp = (uint32_t)sp;
+    tasks[slot].esp = (uintptr_t)sp;
+    fx_init_task(&tasks[slot]);
     tasks[slot].cr3 = cr3;
     tasks[slot].state = TASK_READY;
     tasks[slot].id = next_task_id++;
     tasks[slot].is_ring3 = 1;
-    tasks[slot].kernel_stack_top = (uint32_t)stack_top;
+    tasks[slot].kernel_stack_top = (uintptr_t)stack_top;
     tasks[slot].parent_id = -1;
 
     int i = 0;
@@ -250,9 +289,9 @@ pid_t task_create_ring3(uint32_t entry, uint32_t user_stack_top, const char *nam
     return tasks[slot].id;
 }
 
-extern void app_entry_trampoline(void); // isr_wrappers.s
+extern void app_entry_trampoline(void); // isr_wrappers.S
 
-pid_t task_create_app_ring3(uint32_t dir_phys, uint32_t app_main_addr, int argc, char **argv, void *api, uint32_t user_stack_top, const char *name)
+pid_t task_create_app_ring3(uintptr_t dir_phys, uintptr_t app_main_addr, int argc, char **argv, void *api, uintptr_t user_stack_top, const char *name)
 {
     int slot = -1;
     for (int i = 0; i < TASK_MAX_TASKS; i++)
@@ -280,25 +319,26 @@ pid_t task_create_app_ring3(uint32_t dir_phys, uint32_t app_main_addr, int argc,
 
     uint8_t *stack_top = task_stack_top(slot);
 
-    uint32_t *sp = (uint32_t *)stack_top;
+    uintptr_t *sp = (uintptr_t *)stack_top;
     *(--sp) = user_stack_top;
-    *(--sp) = (uint32_t)api;
-    *(--sp) = (uint32_t)argv;
-    *(--sp) = (uint32_t)argc;
+    *(--sp) = (uintptr_t)api;
+    *(--sp) = (uintptr_t)argv;
+    *(--sp) = (uintptr_t)argc;
     *(--sp) = app_main_addr;
-    *(--sp) = (uint32_t)app_entry_trampoline;
-    *(--sp) = 0; // ebp
-    *(--sp) = 0; // ebx
-    *(--sp) = 0; // esi
-    *(--sp) = 0; // edi
+    *(--sp) = (uintptr_t)app_entry_trampoline;
+    for (int r = 0; r < ARCH_SWITCH_SAVED_REGS; r++)
+    {
+        *(--sp) = 0; // callee-saved registers task_switch_asm pops
+    }
     *(--sp) = 0x00000202;
 
-    tasks[slot].esp = (uint32_t)sp;
+    tasks[slot].esp = (uintptr_t)sp;
+    fx_init_task(&tasks[slot]);
     tasks[slot].cr3 = dir_phys;
     tasks[slot].state = TASK_READY;
     tasks[slot].id = next_task_id++;
     tasks[slot].is_ring3 = 1;
-    tasks[slot].kernel_stack_top = (uint32_t)stack_top;
+    tasks[slot].kernel_stack_top = (uintptr_t)stack_top;
     tasks[slot].parent_id = -1;
 
     int i = 0;
@@ -323,7 +363,7 @@ pid_t task_create_app_ring3(uint32_t dir_phys, uint32_t app_main_addr, int argc,
 #define SPAWN_CHILD_STACK_VADDR 0x50000000u
 #define SPAWN_CHILD_STACK_PAGES 4
 
-pid_t task_create_ring3_child(uint32_t entry, void *arg, const char *name)
+pid_t task_create_ring3_child(uintptr_t entry, void *arg, const char *name)
 {
     int slot = -1;
     for (int i = 0; i < TASK_MAX_TASKS; i++)
@@ -345,9 +385,9 @@ pid_t task_create_ring3_child(uint32_t entry, void *arg, const char *name)
     }
 
     pid_t parent_id = tasks[current_task].id;
-    uint32_t parent_dir = tasks[current_task].cr3;
+    uintptr_t parent_dir = tasks[current_task].cr3;
 
-    uint32_t cr3 = paging_clone_kernel_directory();
+    uintptr_t cr3 = paging_clone_kernel_directory();
     if (cr3 == 0)
     {
         return -1;
@@ -359,10 +399,10 @@ pid_t task_create_ring3_child(uint32_t entry, void *arg, const char *name)
        this, only the parent (the actual owner) ever frees it. */
     paging_share_pde(cr3, parent_dir, APP_LOAD_ADDR);
 
-    uint32_t user_stack_top = 0;
+    uintptr_t user_stack_top = 0;
     for (int p = 0; p < SPAWN_CHILD_STACK_PAGES; p++)
     {
-        uint32_t frame = paging_map_private_page(cr3, SPAWN_CHILD_STACK_VADDR + (uint32_t)p * PAGE_SIZE);
+        uintptr_t frame = paging_map_private_page(cr3, SPAWN_CHILD_STACK_VADDR + (uintptr_t)p * PAGE_SIZE);
         if (frame == 0)
         {
             return -1; // pool exhausted; leaves cr3 to leak, same as every other early-return here today
@@ -380,28 +420,29 @@ pid_t task_create_ring3_child(uint32_t entry, void *arg, const char *name)
     /* Same fabricated-stack trick task_create_ring3 uses, but landing
        in ring3_entry_arg_trampoline instead, and handing it (entry,
        arg, user_stack_top) instead of just (entry, user_stack_top) -
-       see that function's own comment in isr_wrappers.s for what it
+       see that function's own comment in isr_wrappers.S for what it
        does with them (delivers arg to entry as a real cdecl call
        argument via user_task_arg_crt0, the same "iret into a small
        ring3-reachable stub" pattern app_entry_trampoline/
        user_app_crt0 already use for app_main's arguments). */
-    uint32_t *sp = (uint32_t *)stack_top;
+    uintptr_t *sp = (uintptr_t *)stack_top;
     *(--sp) = user_stack_top;
-    *(--sp) = (uint32_t)arg;
+    *(--sp) = (uintptr_t)arg;
     *(--sp) = entry;
-    *(--sp) = (uint32_t)ring3_entry_arg_trampoline;
-    *(--sp) = 0; // ebp
-    *(--sp) = 0; // ebx
-    *(--sp) = 0; // esi
-    *(--sp) = 0; // edi
+    *(--sp) = (uintptr_t)ring3_entry_arg_trampoline;
+    for (int r = 0; r < ARCH_SWITCH_SAVED_REGS; r++)
+    {
+        *(--sp) = 0; // callee-saved registers task_switch_asm pops
+    }
     *(--sp) = 0x00000202;
 
-    tasks[slot].esp = (uint32_t)sp;
+    tasks[slot].esp = (uintptr_t)sp;
+    fx_init_task(&tasks[slot]);
     tasks[slot].cr3 = cr3;
     tasks[slot].state = TASK_READY;
     tasks[slot].id = next_task_id++;
     tasks[slot].is_ring3 = 1;
-    tasks[slot].kernel_stack_top = (uint32_t)stack_top;
+    tasks[slot].kernel_stack_top = (uintptr_t)stack_top;
     tasks[slot].parent_id = parent_id;
 
     int i = 0;
@@ -468,15 +509,35 @@ static void schedule(void)
         tss_set_kernel_stack(tasks[next].kernel_stack_top);
     }
 
+    FX_SAVE(&tasks[old]);
+    FX_LOAD(&tasks[next]);
     task_switch_asm(&tasks[old].esp, tasks[next].esp);
     /* Execution resumes here once something switches back to `old`. */
 }
 
 void task_yield(void)
 {
+    if (current_task >= 0 && tasks[current_task].is_ring3 && cancel_requested)
+    {
+        task_exit();
+    }
     asm volatile("cli");
     schedule();
     asm volatile("sti");
+    if (current_task >= 0 && tasks[current_task].is_ring3 && cancel_requested)
+    {
+        task_exit();
+    }
+}
+
+void task_request_cancel(void)
+{
+    cancel_requested = 1;
+}
+
+void task_clear_cancel(void)
+{
+    cancel_requested = 0;
 }
 
 void task_exit(void)
@@ -496,6 +557,10 @@ void task_exit(void)
 
 void task_tick(void)
 {
+    if (current_task >= 0 && tasks[current_task].is_ring3 && cancel_requested)
+    {
+        task_exit();
+    }
     schedule();
 }
 
@@ -508,7 +573,7 @@ pid_t task_current_id(void)
     return tasks[current_task].id;
 }
 
-uint32_t task_current_cr3(void)
+uintptr_t task_current_cr3(void)
 {
     if (current_task < 0)
     {

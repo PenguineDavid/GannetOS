@@ -1,0 +1,19 @@
+# GannetOS boot configuration for Raspberry Pi 4 / 400.
+# Copy next to start4.elf and kernel8.img on the SD card's FAT partition.
+
+# Boot a 64-bit kernel straight from the firmware, no U-Boot.
+arm_64bit=1
+kernel=kernel8.img
+
+# The PL011 UART on GPIO14/15 is what GannetOS uses for serial. By default
+# the Pi 4 gives that UART to Bluetooth and puts the weaker mini UART on
+# these pins. This hands the PL011 back.
+dtoverlay=disable-bt
+enable_uart=1
+
+# Always bring up HDMI, even if the monitor was off or slow at power-on.
+hdmi_force_hotplug=1
+disable_overscan=1
+
+# Hide the firmware's rainbow splash, so anything drawn on screen is GannetOS.
+disable_splash=1

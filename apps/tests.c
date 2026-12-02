@@ -87,7 +87,7 @@ static void section(const char *title)
 
 /* ------------------------------------------------------------------ */
 /* Section 1: command-level checks -- the same file/dir lifecycle that */
-/* write, cat, mkdir, rmdir, and rm actually perform under the hood.   */
+/* write, read, mkdir, rmdir, and rm actually perform under the hood.   */
 /* Uses a dedicated /systest scratch directory, cleaned up as it goes  */
 /* so a run never leaves clutter behind (best-effort: later checks     */
 /* still run even if an earlier cleanup step unexpectedly fails).      */
@@ -115,19 +115,19 @@ static void run_command_level_checks(void)
     }
 
     fd = g_api->fs_open("/systest/a.txt", 0);
-    report("cat: reopen /systest/a.txt for reading", fd >= 0);
+    report("read: reopen /systest/a.txt for reading", fd >= 0);
     if (fd >= 0)
     {
         char buf[64];
         int n = g_api->fs_read(fd, buf, sizeof(buf) - 1);
         buf[n < 0 ? 0 : n] = '\0';
-        report("cat: readback matches what was written",
+        report("read: readback matches what was written",
                n == (int)str_len(msg) && str_eq(buf, msg));
         g_api->fs_close(fd);
     }
     else
     {
-        report("cat: readback matches what was written", 0);
+        report("read: readback matches what was written", 0);
     }
 
     report("isdir /systest is true", g_api->fs_isdir("/systest"));
@@ -135,7 +135,7 @@ static void run_command_level_checks(void)
            !g_api->fs_isdir("/systest/a.txt"));
 
     report("rm /systest/a.txt", g_api->fs_delete("/systest/a.txt") == 0);
-    report("cat: reopening deleted file correctly fails",
+    report("read: reopening deleted file correctly fails",
            g_api->fs_open("/systest/a.txt", 0) < 0);
 
     report("rmdir /systest", g_api->fs_rmdir("/systest") == 0);
@@ -202,6 +202,39 @@ static void isolation_worker(void *arg)
     g_api->exit_task(); /* never returns */
 }
 
+/* Address of a local in a fresh stack frame: a cheap way to observe the stack
+   pointer without any architecture-specific code. */
+static __attribute__((noinline)) uintptr_t stack_probe(void)
+{
+    volatile int marker = 0;
+    return (uintptr_t)&marker;
+}
+
+/* Yields until the worker has written its pattern, and reports whether this
+   task's stack pointer was the same before and after.
+
+   Both probes live in this one small function on purpose. On i386 every
+   argument is pushed on the stack and GCC defers popping them after a call
+   (-fdefer-pop), so inside a larger function the stack pointer legitimately
+   sits at different depths at different points. Comparing two probes taken
+   far apart in run_isolation_checks() failed on x86 every time, with no task
+   switch involved at all. Here the only calls between the probes are
+   task_yield(), which takes no arguments, so nothing can be pushed or
+   deferred and any difference really does come from the switch. */
+static __attribute__((noinline)) int yield_until_worker_wrote(void)
+{
+    uintptr_t sp_before = stack_probe();
+
+    int spins = 0;
+    while (!worker_wrote && spins < 1000000)
+    {
+        g_api->task_yield();
+        spins++;
+    }
+
+    return stack_probe() == sp_before;
+}
+
 static void run_isolation_checks(void)
 {
     section("Isolation checks (Stage 3: per-task private memory)");
@@ -217,22 +250,98 @@ static void run_isolation_checks(void)
 
     if (task_id >= 0)
     {
-        int spins = 0;
-        while (!worker_wrote && spins < 1000000)
-        {
-            g_api->task_yield();
-            spins++;
-        }
+        /* Where a fresh stack frame lands depends on this task's stack
+           pointer. If a task switch left the OTHER task's stack pointer in
+           place, the same call made afterwards would land somewhere else
+           entirely. (Checking a local variable instead is not enough: the
+           compiler may reach locals through the frame pointer, which is a
+           separate register.) */
+        int sp_kept = yield_until_worker_wrote();
         report("worker task actually ran and wrote its own pattern", worker_wrote);
         report("our own private page is UNCHANGED by the worker's write "
                "(same virtual address, different physical memory)",
                *priv == 0x11111111u);
+
+        report("our own stack pointer is unchanged after another task ran "
+               "(each task keeps its own stack across a switch)",
+               sp_kept);
     }
     else
     {
         report("worker task actually ran and wrote its own pattern", 0);
         report("our own private page is unchanged by the worker's write", 0);
+        report("our own stack pointer is unchanged after another task ran", 0);
     }
+}
+
+/* ------------------------------------------------------------------ */
+/* Floating-point state across task switches                           */
+/*                                                                    */
+/* x87/SSE registers must survive being preempted by another task that */
+/* is ALSO doing float math (on x86_64 the ABI keeps float/double in   */
+/* xmm registers, so a context switch that doesn't save them silently  */
+/* corrupts arithmetic). Each side runs a long dependent chain of      */
+/* float operations with no voluntary yield, so the only thing that    */
+/* ever switches between the two is the timer interrupt. Both results  */
+/* are compared against a reference computed beforehand while nothing  */
+/* else was running; identical IEEE operations in identical order give */
+/* bit-identical results, so any corruption shows up as a mismatch.    */
+/* ------------------------------------------------------------------ */
+#define FP_ITERATIONS 3000000
+
+static volatile int fp_worker_done = 0;
+static volatile float fp_worker_result = 0.0f;
+
+static float fp_chain(float x, float mul, float add)
+{
+    for (int i = 0; i < FP_ITERATIONS; i++)
+    {
+        x = x * mul + add;
+    }
+    return x;
+}
+
+static void fp_worker(void *arg)
+{
+    (void)arg;
+    fp_worker_result = fp_chain(100.0f, 0.999999f, 0.5f);
+    fp_worker_done = 1;
+}
+
+static void run_fpu_checks(void)
+{
+    section("Floating-point state across task switches");
+
+    /* volatile: on i386 the x87 unit keeps 80-bit intermediates, so a value
+       still in a register would compare unequal to the same value after it
+       was rounded to 32 bits on a spill. Forcing every result through a
+       32-bit float in memory makes the comparisons exact on both targets. */
+    volatile float ref_parent = fp_chain(1.0f, 0.999998f, 0.25f);
+    volatile float ref_worker = fp_chain(100.0f, 0.999999f, 0.5f);
+
+    fp_worker_done = 0;
+    int task_id = g_api->spawn_task(fp_worker, 0);
+    report("spawn_task creates the float worker", task_id >= 0);
+    if (task_id < 0)
+    {
+        report("preempted task's float result is exact", 0);
+        report("concurrent worker's float result is exact", 0);
+        return;
+    }
+
+    /* Runs concurrently with the worker, switched out and back in by the
+       timer many times along the way. */
+    volatile float mine = fp_chain(1.0f, 0.999998f, 0.25f);
+
+    int spins = 0;
+    while (!fp_worker_done && spins < 1000000)
+    {
+        g_api->task_yield();
+        spins++;
+    }
+    report("preempted task's float result is exact", mine == ref_parent);
+    report("concurrent worker's float result is exact",
+           fp_worker_done && fp_worker_result == ref_worker);
 }
 
 int app_main(int argc, char **argv, app_api_t *api)
@@ -248,6 +357,7 @@ int app_main(int argc, char **argv, app_api_t *api)
     run_command_level_checks();
     run_api_level_checks();
     run_isolation_checks();
+    run_fpu_checks();
 
     g_api->putchar('\n');
     g_api->puts_col("Result: ", api->col_yellow);
