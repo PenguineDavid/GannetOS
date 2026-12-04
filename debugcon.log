@@ -1,9 +1,0 @@
-kernel_main entered
-boot VBE: base=0xFD000000 width=0x00000400 height=0x00000300 bpp=0x00000018 pitch=0x00000C00 red_size=0x00000008 red_pos=0x00000010 green_size=0x00000008 green_pos=0x00000008 blue_size=0x00000008 blue_pos=0x00000000
-fb_init starting
-framebuffer: base=0xFD000000 width=0x00000400 height=0x00000300 bpp=0x00000018 pitch=0x00000C00 red_size=0x00000008 red_pos=0x00000010 green_size=0x00000008 green_pos=0x00000008 blue_size=0x00000008 blue_pos=0x00000000
-terminal initialized
-initial render returned
-paging_init starting
-paging_init complete
-kernel initialization complete

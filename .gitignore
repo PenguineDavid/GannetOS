@@ -15,8 +15,11 @@
 # Toolchain and host-test output
 /build/tools/
 /build/hosttest/
+*.log
+dbg.txt
 
 # Editor and OS metadata
 .vscode/*
 .DS_Store
 Thumbs.db
+
